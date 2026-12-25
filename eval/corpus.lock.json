@@ -1,0 +1,190 @@
+{
+  "shallow_since": "2023-09-01T00:00:00Z",
+  "repos": {
+    "django": {
+      "lang": "python",
+      "url": "https://github.com/django/django.git",
+      "holdout_only": false,
+      "tip_sha": "bb4be85f88aa6535bcebf2cf2f7ea5661d8b45b5",
+      "tip_ts": 1797961367,
+      "oldest_ts": 1797961367,
+      "folds": {
+        "D2": {
+          "role": "dev",
+          "train_date": "2025-01-01T00:00:00Z",
+          "holdout_date": "2025-04-01T00:00:00Z",
+          "train_sha": "8d9901c961bf9d5cfa6bddddbbcebfbf487a5125",
+          "holdout_sha": "6888375c53476011754f778deabc6cdbfa327011",
+          "train_ts": 1735312864,
+          "holdout_ts": 1743452443
+        },
+        "D3": {
+          "role": "dev",
+          "train_date": "2025-07-01T00:00:00Z",
+          "holdout_date": "2025-09-29T00:00:00Z",
+          "train_sha": "192bc7a7be92e20cc250907fb4083df689715679",
+          "holdout_sha": "be581ff473e8ade6365975db2df602f295a4cb4b",
+          "train_ts": 1751325325,
+          "holdout_ts": 1758898530
+        },
+        "V1": {
+          "role": "val",
+          "train_date": "2026-01-01T00:00:00Z",
+          "holdout_date": "2026-04-01T00:00:00Z",
+          "train_sha": "d6ae2ed868e43671afc4d433c3d8f4d27f7eb555",
+          "holdout_sha": "dff1980d61b1129c82757f70117dcea68e69a8c8",
+          "train_ts": 1767195715,
+          "holdout_ts": 1774974409
+        }
+      }
+    },
+    "vite": {
+      "lang": "typescript",
+      "url": "https://github.com/vitejs/vite.git",
+      "holdout_only": false,
+      "tip_sha": "744c1c3c6a98234674b51a081467c4c17e16337f",
+      "tip_ts": 1798167752,
+      "oldest_ts": 1798167752,
+      "folds": {
+        "D2": {
+          "role": "dev",
+          "train_date": "2025-01-01T00:00:00Z",
+          "holdout_date": "2025-04-01T00:00:00Z",
+          "train_sha": "a4922537a8d705da7769d30626a0d846511fc124",
+          "holdout_sha": "2c4a0920ec7730e61508745fb8e4d49fc2945f00",
+          "train_ts": 1735620928,
+          "holdout_ts": 1743431615
+        },
+        "D3": {
+          "role": "dev",
+          "train_date": "2025-07-01T00:00:00Z",
+          "holdout_date": "2025-09-29T00:00:00Z",
+          "train_sha": "3e81af38a80c7617aba6bf3300d8b4267570f9cf",
+          "holdout_sha": "302f8091b2a5e342f90d98c97331d2177bb48336",
+          "train_ts": 1751253903,
+          "holdout_ts": 1758787232
+        },
+        "V1": {
+          "role": "val",
+          "train_date": "2026-01-01T00:00:00Z",
+          "holdout_date": "2026-04-01T00:00:00Z",
+          "train_sha": "8618ab5581c38d304e0afc46297ab7d7c328f97c",
+          "holdout_sha": "6daa10ff1e8d15a90f49d8dd909ff208da85d6d8",
+          "train_ts": 1767099582,
+          "holdout_ts": 1774842971
+        }
+      }
+    },
+    "prometheus": {
+      "lang": "go",
+      "url": "https://github.com/prometheus/prometheus.git",
+      "holdout_only": false,
+      "tip_sha": "e35825187246efe0da4728c9b1819c4392affcdc",
+      "tip_ts": 1798202955,
+      "oldest_ts": 1798202955,
+      "folds": {
+        "D2": {
+          "role": "dev",
+          "train_date": "2025-01-01T00:00:00Z",
+          "holdout_date": "2025-04-01T00:00:00Z",
+          "train_sha": "f37b5adfef76f884be9c79d9e121f0e828eebf9b",
+          "holdout_sha": "26857cf5000f08dacc04f420c11e6633999ff92e",
+          "train_ts": 1735639941,
+          "holdout_ts": 1743441628
+        },
+        "D3": {
+          "role": "dev",
+          "train_date": "2025-07-01T00:00:00Z",
+          "holdout_date": "2025-09-29T00:00:00Z",
+          "train_sha": "d902abc50d6652ba8fe9a81ff8e5cce936114eba",
+          "holdout_sha": "c9e0e36701bcd1a7a6ccc372834e227fda31e616",
+          "train_ts": 1751295903,
+          "holdout_ts": 1758897189
+        },
+        "V1": {
+          "role": "val",
+          "train_date": "2026-01-01T00:00:00Z",
+          "holdout_date": "2026-04-01T00:00:00Z",
+          "train_sha": "cfc88f80bcc0f37f63d893608b27cdecf34791c9",
+          "holdout_sha": "71be0ff0ba0f23c523eeee39f74a7656b2bee24f",
+          "train_ts": 1767190983,
+          "holdout_ts": 1774974715
+        }
+      }
+    },
+    "ruff": {
+      "lang": "rust",
+      "url": "https://github.com/astral-sh/ruff.git",
+      "holdout_only": false,
+      "tip_sha": "5efba1af6cdd71c36d41e42216def2e31cf73592",
+      "tip_ts": 1798203421,
+      "oldest_ts": 1798203421,
+      "folds": {
+        "D2": {
+          "role": "dev",
+          "train_date": "2025-01-01T00:00:00Z",
+          "holdout_date": "2025-04-01T00:00:00Z",
+          "train_sha": "1ef0f615f173e5899fe0e3cfd08e015ff5565e4b",
+          "holdout_sha": "3ad123bc2310a91a4a0b6137a04c6dbbdbcd2cde",
+          "train_ts": 1735662490,
+          "holdout_ts": 1743464289
+        },
+        "D3": {
+          "role": "dev",
+          "train_date": "2025-07-01T00:00:00Z",
+          "holdout_date": "2025-09-29T00:00:00Z",
+          "train_sha": "28ab61d8850af9abe7f5b3f0406008b8abde4f8c",
+          "holdout_sha": "4e335011153ba570adf14f49e231e11427cc214e",
+          "train_ts": 1751318543,
+          "holdout_ts": 1758981051
+        },
+        "V1": {
+          "role": "val",
+          "train_date": "2026-01-01T00:00:00Z",
+          "holdout_date": "2026-04-01T00:00:00Z",
+          "train_sha": "7366a9e951c90f5518648f086ebb61bf04486c3f",
+          "holdout_sha": "39c3636bc9c37db2652a0123848949a459e02988",
+          "train_ts": 1767220673,
+          "holdout_ts": 1774978087
+        }
+      }
+    },
+    "elixir": {
+      "lang": "elixir",
+      "url": "https://github.com/elixir-lang/elixir.git",
+      "holdout_only": true,
+      "tip_sha": "3e5c396f9fba18a9d7fc9d1871951a2fe1062c8d",
+      "tip_ts": 1798045464,
+      "oldest_ts": 1798045464,
+      "folds": {
+        "D2": {
+          "role": "dev",
+          "train_date": "2025-01-01T00:00:00Z",
+          "holdout_date": "2025-04-01T00:00:00Z",
+          "train_sha": "a0fb49f89217abdbbe3f98268077cbbd39b21016",
+          "holdout_sha": "624ae0c9a25e6d2dc7eaf071a87bea797eb7dffc",
+          "train_ts": 1735666940,
+          "holdout_ts": 1743343982
+        },
+        "D3": {
+          "role": "dev",
+          "train_date": "2025-07-01T00:00:00Z",
+          "holdout_date": "2025-09-29T00:00:00Z",
+          "train_sha": "e3f7759fded70267560ecf17cbdc2b2d3b482753",
+          "holdout_sha": "3146daf162a94a60f75817b6561ef7f0fe2fa1e9",
+          "train_ts": 1751297068,
+          "holdout_ts": 1759082393
+        },
+        "V1": {
+          "role": "val",
+          "train_date": "2026-01-01T00:00:00Z",
+          "holdout_date": "2026-04-01T00:00:00Z",
+          "train_sha": "94ba62178b094a95d3bea277126a525075e600e1",
+          "holdout_sha": "f74b3648e2666ce6475ef937df22bccb0fffc3b7",
+          "train_ts": 1767163794,
+          "holdout_ts": 1774958189
+        }
+      }
+    }
+  }
+}
