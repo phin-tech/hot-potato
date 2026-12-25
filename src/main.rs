@@ -8,7 +8,7 @@ mod report;
 mod score;
 
 use anyhow::{Context, Result, bail};
-use chrono::Utc;
+use chrono::{DateTime, NaiveDate, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::collections::HashMap;
 use std::env;
@@ -77,6 +77,9 @@ enum Commands {
         /// Also write a self-contained interactive HTML dashboard to this path
         #[arg(long)]
         html: Option<PathBuf>,
+        /// Evaluate repository as of a historical UTC timestamp (RFC3339 or YYYY-MM-DD)
+        #[arg(long)]
+        as_of: Option<String>,
         /// Exit non-zero if shallow git clone is detected
         #[arg(long)]
         strict_shallow: bool,
@@ -153,6 +156,7 @@ fn run() -> Result<ExitCode> {
             format,
             output,
             html: html_out,
+            as_of,
             strict_shallow,
         } => {
             if let Some(s) = since {
@@ -164,6 +168,10 @@ fn run() -> Result<ExitCode> {
             if include_tests {
                 cfg.include_tests = true;
             }
+            let as_of_dt = match as_of {
+                Some(ref s) => parse_as_of(s)?,
+                None => Utc::now(),
+            };
             let top_n = top.unwrap_or(cfg.top);
             let enrich_n = if matches!(format, OutputFormat::Json | OutputFormat::Html)
                 || html_out.is_some()
@@ -173,7 +181,8 @@ fn run() -> Result<ExitCode> {
                 top_n
             };
 
-            let (scan, _, _) = execute_scan(&repo_root, &cfg, coverage_map.as_ref(), enrich_n)?;
+            let (scan, _, _) =
+                execute_scan(&repo_root, &cfg, coverage_map.as_ref(), enrich_n, as_of_dt)?;
             if strict_shallow && scan.meta.is_shallow {
                 bail!("shallow git repository detected; re-run with fetch-depth: 0");
             }
@@ -205,7 +214,8 @@ fn run() -> Result<ExitCode> {
         } => {
             let (base_commit, diff_entries) = git::diff_files(&repo_root, &base)?;
             let classifier = cfg.build_test_classifier()?;
-            let (scan, _, _) = execute_scan(&repo_root, &cfg, coverage_map.as_ref(), 0)?;
+            let (scan, _, _) =
+                execute_scan(&repo_root, &cfg, coverage_map.as_ref(), 0, Utc::now())?;
 
             if strict_shallow && scan.meta.is_shallow {
                 bail!("shallow git repository detected; re-run with fetch-depth: 0");
@@ -251,8 +261,9 @@ fn run() -> Result<ExitCode> {
 
         Commands::Explain { file, format } => {
             let norm_file = file.replace('\\', "/").trim_start_matches("./").to_string();
+            let now_dt = Utc::now();
             let (scan, complexities, velocity_report) =
-                execute_scan(&repo_root, &cfg, coverage_map.as_ref(), 0)?;
+                execute_scan(&repo_root, &cfg, coverage_map.as_ref(), 0, now_dt)?;
             let hotspot = scan
                 .files
                 .into_iter()
@@ -310,13 +321,26 @@ fn run() -> Result<ExitCode> {
     }
 }
 
+fn parse_as_of(raw: &str) -> Result<DateTime<Utc>> {
+    let trimmed = raw.trim();
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return Ok(dt.with_timezone(&Utc));
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+        && let Some(ndt) = d.and_hms_opt(0, 0, 0)
+    {
+        return Ok(DateTime::<Utc>::from_naive_utc_and_offset(ndt, Utc));
+    }
+    bail!("invalid --as-of timestamp '{raw}' (expected RFC3339 like 2025-07-01T00:00:00Z or YYYY-MM-DD)")
+}
+
 fn execute_scan(
     repo_root: &Path,
     cfg: &Config,
     coverage_map: Option<&HashMap<String, coverage::FileCoverage>>,
     enrich_top_n: usize,
+    now: DateTime<Utc>,
 ) -> Result<(ScanResult, HashMap<String, FileComplexity>, git::VelocityReport)> {
-    let now = Utc::now();
     let now_ts = now.timestamp();
     let since_days = cfg.since_days()?;
     let half_life_days = cfg.half_life_days()?;

@@ -197,9 +197,9 @@ pub fn collect_velocity(
     let ignore_revs = load_blame_ignore_revs(repo_root);
     let is_shallow = is_shallow_repo(repo_root);
 
-    let since_arg = format!("--since={} days ago", since_days);
-    // Include %b (commit body / trailers) collapsed on one line via %B? We use %x1f fields and %b with newlines stripped?
-    // Even cleaner: %s and %(trailers:unfold,separator=;) so commit header is strictly one line!
+    let cutoff_ts = now_ts - (since_days as i64) * 86_400;
+    let after_arg = format!("--after=@{cutoff_ts}");
+    let before_arg = format!("--before=@{now_ts}");
     let format_arg = "--format=HP_COMMIT%x1f%H%x1f%ct%x1f%ae%x1f%s%x1f%(trailers:unfold,separator=;)";
 
     let mut child = Command::new("git")
@@ -210,7 +210,8 @@ pub fn collect_velocity(
             "--no-merges",
             "--numstat",
             "-M",
-            &since_arg,
+            &after_arg,
+            &before_arg,
             format_arg,
         ])
         .stdout(Stdio::piped())
@@ -526,6 +527,7 @@ fn compute_file_function_velocity_ast(
     }
 
     let cutoff_ts = now_ts - (since_days as i64) * 86_400;
+    let before_arg = format!("--before=@{now_ts}");
     let out = Command::new("git")
         .arg("-C")
         .arg(repo_root)
@@ -535,6 +537,7 @@ fn compute_file_function_velocity_ast(
             "--follow",
             "-n",
             "40",
+            &before_arg,
             "--name-only",
             "--format=HP_FN%x1f%H%x1f%ct%x1f%ae%x1f%s%x1f%(trailers:unfold,separator=;)",
             "--",
@@ -809,6 +812,7 @@ pub fn sample_file_history(
 ) -> Vec<HistoricalFileCommit> {
     let max_k = max_samples.max(2);
     let cutoff_ts = now_ts - (since_days as i64) * 86_400;
+    let before_arg = format!("--before=@{now_ts}");
 
     let out = Command::new("git")
         .arg("-C")
@@ -819,6 +823,7 @@ pub fn sample_file_history(
             "--follow",
             "-n",
             "300",
+            &before_arg,
             "--name-only",
             "--format=HP_SNAP%x1f%H%x1f%h%x1f%ct",
             "--",

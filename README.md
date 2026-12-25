@@ -2,7 +2,7 @@
 
 **Find the 3% of your codebase where refactoring actually pays back.**
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE) · **[Live Sample Dashboards &rarr;](https://phin-tech.github.io/hot-potato/)** · **[User Guide (`docs/GUIDE.md`)](docs/GUIDE.md)** · **[Companion: `eww-gross`](https://github.com/phin-tech/eww-gross)**
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE) · **[Live Sample Dashboards &rarr;](https://docs.phin.tech/hot-potato/)** · **[User Guide (`docs/GUIDE.md`)](docs/GUIDE.md)** · **[Companion: `eww-gross` &rarr;](https://docs.phin.tech/eww-gross/)**
 
 `hot-potato` cross-references AST cognitive complexity with recency-weighted git velocity, complexity trajectories ($\Delta C / \Delta t$), and optional test coverage. It ships as a single offline Rust binary with embedded `tree-sitter` grammars — no language servers, daemon processes, or network calls.
 
@@ -188,7 +188,7 @@ jobs:
 
 ## Documentation & License
 
-- **[Live Interactive Sample Reports](https://phin-tech.github.io/hot-potato/)** — Explore real offline HTML dashboards (Alexandria Elixir/TS/Go with coverage overlay, `hot-potato` self-scan, and companion `eww-gross` hygiene report).
+- **[Live Interactive Sample Reports](https://docs.phin.tech/hot-potato/)** — Explore real offline HTML dashboards (Alexandria Elixir/TS/Go with coverage overlay, `hot-potato` self-scan, and companion [`eww-gross`](https://docs.phin.tech/eww-gross/) hygiene report).
 - **[User Guide & Playbook (`docs/GUIDE.md`)](docs/GUIDE.md)** — Reading the Quadrant Plot and $\Delta C / \Delta t$ trajectories, refactoring decision playbook, Test Co-Change & Test Change / Gravity Watch, coverage one-liners for every language, GitHub Actions rollout recipes, and the full `.hotpotato.yaml` reference.
 - **[Agent Skill (`skills/hot-potato/SKILL.md`)](skills/hot-potato/SKILL.md)** — Install with `npx skills add phin-tech/hot-potato` to let coding agents configure `.hotpotato.yaml`, wire coverage/CI, and interpret JSON reports.
 - **[Architecture & Scoring Internals (`DESIGN.md`)](DESIGN.md)** — Normalization math, Stage 1 / Stage 2 git pipeline, and JSON schema design.

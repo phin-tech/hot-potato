@@ -3,3 +3,5 @@ Cargo.lock
 *.swp
 .DS_Store
 hot-potato-report.*
+/eval/cache/
+/eval/worktrees/
