@@ -63,6 +63,16 @@ PUBLIC_CORPUS: list[tuple[str, str, str]] = [
     ("teslamate", "Elixir+Ecto", "https://github.com/teslamate-org/teslamate.git"),
 ]
 
+# Heavyweight production stress-test corpus (NestJS/TypeORM, NestJS/Mongoose,
+# Python ML Feature Store, Rust Axum/SQLx/CLI, Elixir Phoenix/Ecto/ClickHouse).
+STRESS_CORPUS: list[tuple[str, str, str]] = [
+    ("immich", "NestJS+TypeORM", "https://github.com/immich-app/immich.git"),
+    ("novu", "NestJS+Mongo", "https://github.com/novuhq/novu.git"),
+    ("feast", "Python+ML+AWS", "https://github.com/feast-dev/feast.git"),
+    ("atuin", "Rust+Axum+SQLx", "https://github.com/atuinsh/atuin.git"),
+    ("plausible", "Elixir+Ecto", "https://github.com/plausible/analytics.git"),
+]
+
 
 @dataclass
 class CheckResult:
@@ -75,7 +85,7 @@ class CheckResult:
     error: str = ""
 
 
-def run_cmd(cmd: list[str], cwd: Path | None = None, timeout: int = 120) -> tuple[int, str, str, float]:
+def run_cmd(cmd: list[str], cwd: Path | None = None, timeout: int = 300) -> tuple[int, str, str, float]:
     t0 = time.perf_counter()
     proc = subprocess.run(
         cmd,
@@ -278,6 +288,7 @@ def ensure_public_repo(name: str, url: str, cache_dir: Path) -> Path:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Live-repo integration tests for hot-potato, eww-gross, deep-state")
     ap.add_argument("--public-corpus", action="store_true", help="Clone and test against the 8 public OSS repos")
+    ap.add_argument("--stress-corpus", action="store_true", help="Clone and stress-test against the 5 heavyweight OSS repos")
     ap.add_argument("--cache-dir", type=Path, default=ROOT / "eval/cache/public", help="Directory for cached public repos")
     args = ap.parse_args()
 
@@ -290,7 +301,11 @@ def main() -> int:
             return 2
 
     targets: list[tuple[str, str, Path]] = []
-    if args.public_corpus:
+    if args.stress_corpus:
+        for name, lang, url in STRESS_CORPUS:
+            print(f"[CLONE] {name} ({lang}) <- {url}", flush=True)
+            targets.append((name, lang, ensure_public_repo(name, url, args.cache_dir)))
+    elif args.public_corpus:
         for name, lang, url in PUBLIC_CORPUS:
             print(f"[CLONE] {name} ({lang}) <- {url}", flush=True)
             targets.append((name, lang, ensure_public_repo(name, url, args.cache_dir)))

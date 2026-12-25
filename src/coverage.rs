@@ -30,7 +30,7 @@ pub fn load_coverage(path: &Path, repo_root: &Path) -> Result<HashMap<String, Fi
     } else if trimmed.starts_with("mode:") {
         parse_go_coverprofile(trimmed)
     } else {
-        parse_lcov(trimmed)
+        parse_lcov_normalized(trimmed, &root_prefix)
     };
 
     Ok(raw_map
@@ -66,48 +66,144 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
+#[derive(Default)]
+struct LcovAcc {
+    da_lines: HashMap<u64, bool>,
+    brda_branches: HashMap<(u64, String, String), bool>,
+    summary_lf: u64,
+    summary_lh: u64,
+    summary_brf: u64,
+    summary_brh: u64,
+}
+
+fn normalize_cov_path(raw: &str, root_prefix: &str) -> String {
+    let mut p = raw.trim().replace('\\', "/");
+    if !root_prefix.is_empty()
+        && let Some(stripped) = p.strip_prefix(root_prefix)
+    {
+        p = stripped.to_string();
+    }
+    p.trim_start_matches("./").to_string()
+}
+
+#[cfg(test)]
 fn parse_lcov(raw: &str) -> HashMap<String, FileCoverage> {
-    let mut map = HashMap::new();
+    parse_lcov_normalized(raw, "")
+}
+
+/// Parse LCOV while merging multiple `SF:` records for the same file (common in Elixir
+/// multi-module `.ex` files and concatenated multi-suite LCOV reports).
+fn parse_lcov_normalized(raw: &str, root_prefix: &str) -> HashMap<String, FileCoverage> {
+    let mut accs: HashMap<String, LcovAcc> = HashMap::new();
     let mut cur_file: Option<String> = None;
-    let (mut lf, mut lh, mut brf, mut brh) = (0u64, 0u64, 0u64, 0u64);
+    let mut rec_da: Vec<(u64, bool)> = Vec::new();
+    let mut rec_brda: Vec<((u64, String, String), bool)> = Vec::new();
+    let (mut rec_lf, mut rec_lh, mut rec_brf, mut rec_brh) = (0u64, 0u64, 0u64, 0u64);
+
+    let flush_record = |accs: &mut HashMap<String, LcovAcc>,
+                        file: String,
+                        rec_da: &mut Vec<(u64, bool)>,
+                        rec_brda: &mut Vec<((u64, String, String), bool)>,
+                        rec_lf: u64,
+                        rec_lh: u64,
+                        rec_brf: u64,
+                        rec_brh: u64| {
+        let entry = accs.entry(file).or_default();
+        if !rec_da.is_empty() {
+            for (line_no, hit) in rec_da.drain(..) {
+                let slot = entry.da_lines.entry(line_no).or_insert(false);
+                *slot |= hit;
+            }
+        } else if rec_lf > 0 {
+            entry.summary_lf += rec_lf;
+            entry.summary_lh += rec_lh.min(rec_lf);
+        }
+        if !rec_brda.is_empty() {
+            for (key, hit) in rec_brda.drain(..) {
+                let slot = entry.brda_branches.entry(key).or_insert(false);
+                *slot |= hit;
+            }
+        } else if rec_brf > 0 {
+            entry.summary_brf += rec_brf;
+            entry.summary_brh += rec_brh.min(rec_brf);
+        }
+    };
 
     for line in raw.lines() {
         let l = line.trim();
         if let Some(sf) = l.strip_prefix("SF:") {
-            cur_file = Some(sf.trim().to_string());
-            (lf, lh, brf, brh) = (0, 0, 0, 0);
+            cur_file = Some(normalize_cov_path(sf, root_prefix));
+            rec_da.clear();
+            rec_brda.clear();
+            (rec_lf, rec_lh, rec_brf, rec_brh) = (0, 0, 0, 0);
+        } else if let Some(v) = l.strip_prefix("DA:") {
+            let mut parts = v.split(',');
+            if let (Some(ln), Some(hits)) = (parts.next(), parts.next())
+                && let Ok(line_no) = ln.trim().parse::<u64>()
+            {
+                let count = hits.trim().parse::<u64>().unwrap_or(0);
+                rec_da.push((line_no, count > 0));
+            }
+        } else if let Some(v) = l.strip_prefix("BRDA:") {
+            let mut parts = v.split(',');
+            if let (Some(ln), Some(blk), Some(br), Some(taken)) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+                && let Ok(line_no) = ln.trim().parse::<u64>()
+            {
+                let hit = taken.trim().parse::<u64>().map(|n| n > 0).unwrap_or(false);
+                rec_brda.push(((line_no, blk.trim().to_string(), br.trim().to_string()), hit));
+            }
         } else if let Some(v) = l.strip_prefix("LF:") {
-            lf = v.parse().unwrap_or(0);
+            rec_lf = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = l.strip_prefix("LH:") {
-            lh = v.parse().unwrap_or(0);
+            rec_lh = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = l.strip_prefix("BRF:") {
-            brf = v.parse().unwrap_or(0);
+            rec_brf = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = l.strip_prefix("BRH:") {
-            brh = v.parse().unwrap_or(0);
+            rec_brh = v.trim().parse().unwrap_or(0);
         } else if l == "end_of_record"
             && let Some(file) = cur_file.take()
         {
-            // Skip empty records with zero executable lines and zero branches (unknown, not 100%)
-            if brf == 0 && lf == 0 {
-                continue;
-            }
-            let (kind, pct) = if brf > 0 {
-                ("branch".to_string(), (brh as f64 / brf as f64) * 100.0)
-            } else {
-                ("line".to_string(), (lh as f64 / lf as f64) * 100.0)
-            };
-            map.insert(
+            flush_record(
+                &mut accs,
                 file,
-                FileCoverage {
-                    percent: round1(pct),
-                    kind,
-                    stmts: lf,
-                    missed: lf.saturating_sub(lh),
-                    branches: brf,
-                    missed_branches: brf.saturating_sub(brh),
-                },
+                &mut rec_da,
+                &mut rec_brda,
+                rec_lf,
+                rec_lh,
+                rec_brf,
+                rec_brh,
             );
         }
+    }
+
+    let mut map = HashMap::new();
+    for (file, acc) in accs {
+        let lf = acc.da_lines.len() as u64 + acc.summary_lf;
+        let lh = acc.da_lines.values().filter(|&&c| c).count() as u64 + acc.summary_lh;
+        let brf = acc.brda_branches.len() as u64 + acc.summary_brf;
+        let brh = acc.brda_branches.values().filter(|&&c| c).count() as u64 + acc.summary_brh;
+
+        // Skip empty records with zero executable lines and zero branches (unknown, not 100%)
+        if brf == 0 && lf == 0 {
+            continue;
+        }
+        let (kind, pct) = if brf > 0 {
+            ("branch".to_string(), (brh as f64 / brf as f64) * 100.0)
+        } else {
+            ("line".to_string(), (lh as f64 / lf as f64) * 100.0)
+        };
+        map.insert(
+            file,
+            FileCoverage {
+                percent: round1(pct),
+                kind,
+                stmts: lf,
+                missed: lf.saturating_sub(lh),
+                branches: brf,
+                missed_branches: brf.saturating_sub(brh),
+            },
+        );
     }
     map
 }
@@ -262,5 +358,47 @@ mod tests {
         let go = "mode: set\ngithub.com/x/y/pkg/d.go:1.1,5.2 4 1\ngithub.com/x/y/pkg/d.go:6.1,9.2 6 0\n";
         let gm = parse_go_coverprofile(go);
         assert_eq!(lookup_coverage(&gm, "pkg/d.go").unwrap().percent, 40.0);
+    }
+
+    #[test]
+    fn test_parse_lcov_merges_multiple_records_per_file() {
+        // Simulates Elixir multi-module `.ex` file (e.g. tools.ex) with two SF: records,
+        // plus an overlapping DA line merged from a second test suite.
+        let lcov = "\
+SF:lib/tools.ex
+DA:10,0
+DA:11,0
+DA:12,1
+LF:3
+LH:1
+end_of_record
+SF:./lib/tools.ex
+DA:10,2
+DA:20,1
+DA:21,0
+LF:3
+LH:2
+end_of_record
+SF:lib/summary_only.ex
+LF:10
+LH:4
+end_of_record
+SF:lib/summary_only.ex
+LF:10
+LH:6
+end_of_record
+";
+        let lm = parse_lcov(lcov);
+        // Unique lines in lib/tools.ex: 10 (covered via 2nd record), 11 (missed), 12 (hit), 20 (hit), 21 (missed) -> 3/5 = 60.0%
+        let tools = &lm["lib/tools.ex"];
+        assert_eq!(tools.stmts, 5);
+        assert_eq!(tools.missed, 2);
+        assert_eq!(tools.percent, 60.0);
+
+        // Summary-only duplicate records sum LF/LH: (4+6)/(10+10) = 50.0%
+        let sum_only = &lm["lib/summary_only.ex"];
+        assert_eq!(sum_only.stmts, 20);
+        assert_eq!(sum_only.missed, 10);
+        assert_eq!(sum_only.percent, 50.0);
     }
 }
