@@ -147,6 +147,8 @@ pub fn default_test_groups() -> Vec<TestGroupConfig> {
             paths: vec![
                 "**/integration/**".into(),
                 "**/e2e/**".into(),
+                "**/e2e_tests/**".into(),
+                "**/*e2e*".into(),
                 "**/*.e2e.*".into(),
                 "**/*_controller_test.*".into(),
                 "**/*_live_test.*".into(),
@@ -165,6 +167,9 @@ pub fn default_test_groups() -> Vec<TestGroupConfig> {
             paths: vec![
                 "**/test/support/**".into(),
                 "**/tests/support/**".into(),
+                "**/test/common/**".into(),
+                "**/tests/common/**".into(),
+                "**/handlers.*".into(),
                 "**/conftest.py".into(),
                 "**/factories/**".into(),
                 "**/*_helper.*".into(),

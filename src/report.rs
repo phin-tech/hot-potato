@@ -60,6 +60,13 @@ pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
             "⚠️  WARNING: shallow git clone detected — use fetch-depth: 0 in CI for full velocity"
         );
     }
+    if scan.meta.total_commits_analyzed == 0 {
+        let _ = writeln!(
+            out,
+            "ℹ️  No commits in the last {} — try --since 1y or --since 3y to include older history",
+            scan.meta.window
+        );
+    }
     let _ = writeln!(out);
 
     let shown: Vec<&FileHotspot> = scan.files.iter().take(top).collect();
