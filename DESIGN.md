@@ -47,8 +47,9 @@ With log-p95 normalized complexity $c_{\text{norm}}$ and commit velocity $v_{\te
 
 $$\text{score}(f) = \operatorname{clamp}\!\Big(100 \cdot \sqrt{c_{\text{norm}} \cdot v_{\text{norm}}} \cdot (1 + \alpha \, r_{\text{bug}}) \cdot (1 + \beta \, \hat{v}_C(f)) \cdot (1 + \gamma \, (1 - \text{cov}(f))),\ 0,\ 100\Big)$$
 
-* **`unprotected_hot_potato`** 🔴 — `score >= 70` with low or unknown coverage (add tests first)
-* **`covered_hot_potato`** 🟠 — `score >= 70` with `coverage >= 50%` (safe to refactor)
+* **`hot_potato`** 🔥 — `score >= 70` when no `--coverage` report is provided
+* **`unprotected_hot_potato`** 🔴 — `score >= 70` with `--coverage` loaded and `< 50%` (add tests first)
+* **`covered_hot_potato`** 🟠 — `score >= 70` with `--coverage` loaded and `>= 50%` (safe to refactor)
 * **`heating_up`** 🟡 — `45 <= score < 70`
 * **`stable_complex`** 🔵 — high complexity, low velocity (**leave alone**)
 * **`healthy`** ✅ — low risk

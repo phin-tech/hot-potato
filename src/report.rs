@@ -31,7 +31,7 @@ pub fn render_unicode_sparkline(series: &[ComplexityPoint]) -> String {
 
 pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
     let mut out = String::new();
-    let has_cov = scan.summary.overall_coverage_pct.is_some();
+    let has_cov = scan.summary.coverage_loaded;
     let _ = writeln!(
         out,
         "🥔 hot-potato scan  (window: {}, half-life: {}, commits: {}, files: {})",
@@ -129,16 +129,28 @@ pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
 
     let q = &scan.summary.quadrants;
     let _ = writeln!(out);
-    let _ = writeln!(
-        out,
-        "Summary: 🔴 {} unprotected · 🟠 {} covered hot · 🟡 {} heating up · 🔵 {} stable complex · 🔥 {} boiling · ❄️ {} cooling",
-        q.unprotected_hot_potato,
-        q.covered_hot_potato,
-        q.heating_up,
-        q.stable_complex,
-        scan.summary.boiling_over,
-        scan.summary.cooling_down
-    );
+    if has_cov {
+        let _ = writeln!(
+            out,
+            "Summary: 🔴 {} unprotected · 🟠 {} covered hot · 🟡 {} heating up · 🔵 {} stable complex · 🔥 {} boiling · ❄️ {} cooling",
+            q.unprotected_hot_potato,
+            q.covered_hot_potato,
+            q.heating_up,
+            q.stable_complex,
+            scan.summary.boiling_over,
+            scan.summary.cooling_down
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "Summary: 🔥 {} hot potato(es) · 🟡 {} heating up · 🔵 {} stable complex · 🔥 {} boiling · ❄️ {} cooling",
+            q.hot_potato,
+            q.heating_up,
+            q.stable_complex,
+            scan.summary.boiling_over,
+            scan.summary.cooling_down
+        );
+    }
     out
 }
 

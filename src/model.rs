@@ -106,6 +106,7 @@ impl Trajectory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Quadrant {
+    HotPotato,
     UnprotectedHotPotato,
     CoveredHotPotato,
     HeatingUp,
@@ -115,11 +116,15 @@ pub enum Quadrant {
 
 impl Quadrant {
     pub fn is_critical(self) -> bool {
-        matches!(self, Self::UnprotectedHotPotato | Self::CoveredHotPotato)
+        matches!(
+            self,
+            Self::HotPotato | Self::UnprotectedHotPotato | Self::CoveredHotPotato
+        )
     }
 
     pub fn label(&self) -> &'static str {
         match self {
+            Self::HotPotato => "HOT POTATO",
             Self::UnprotectedHotPotato => "UNPROTECTED",
             Self::CoveredHotPotato => "HOT COVERED",
             Self::HeatingUp => "HEATING UP",
@@ -130,6 +135,7 @@ impl Quadrant {
 
     pub fn emoji(&self) -> &'static str {
         match self {
+            Self::HotPotato => "🔥",
             Self::UnprotectedHotPotato => "🔴",
             Self::CoveredHotPotato => "🟠",
             Self::HeatingUp => "🟡",
@@ -280,6 +286,7 @@ pub struct ScanMeta {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct QuadrantCounts {
+    pub hot_potato: usize,
     pub unprotected_hot_potato: usize,
     pub covered_hot_potato: usize,
     pub heating_up: usize,
@@ -291,6 +298,7 @@ pub struct QuadrantCounts {
 pub struct ScanSummary {
     pub total_files: usize,
     pub total_sloc: u64,
+    pub coverage_loaded: bool,
     pub overall_coverage_pct: Option<f64>,
     pub boiling_over: usize,
     pub early_warnings: usize,

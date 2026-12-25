@@ -87,7 +87,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   tbody tr.clickable { cursor: pointer; }
   tbody tr.clickable:hover { background: var(--surface-subtle); }
   .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; font-family: var(--mono); white-space: nowrap; }
-  .b-unprotected_hot_potato, .b-boiling_over { background: var(--crimson-bg); color: var(--crimson); border: 1px solid #fecaca; }
+  .b-hot_potato, .b-unprotected_hot_potato, .b-boiling_over { background: var(--crimson-bg); color: var(--crimson); border: 1px solid #fecaca; }
   .b-covered_hot_potato, .b-early_warning { background: var(--amber-bg); color: var(--amber); border: 1px solid #fde68a; }
   .b-heating_up { background: var(--orange-bg); color: var(--orange); border: 1px solid #fed7aa; }
   .b-stable_complex { background: var(--blue-bg); color: var(--blue); border: 1px solid #bfdbfe; }
@@ -187,6 +187,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
 (function () {
   const DATA = JSON.parse(document.getElementById("hot-potato-data").textContent);
   const QUAD_META = {
+    hot_potato:             { label: "Hot Potato",      color: "#dc2626" },
     unprotected_hot_potato: { label: "Unprotected Hot", color: "#dc2626" },
     covered_hot_potato:     { label: "Covered Hot",     color: "#d97706" },
     heating_up:             { label: "Heating Up",      color: "#ea580c" },
@@ -230,12 +231,18 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   document.getElementById("btn-download-json").addEventListener("click", () => downloadJson(DATA, `hot-potato-${DATA.meta.repo}-${DATA.meta.date}.json`));
 
   const s = DATA.summary;
-  const kpis = [
-    { label: "Unprotected Hot", val: s.quadrants.unprotected_hot_potato, color: s.quadrants.unprotected_hot_potato > 0 ? "var(--crimson)" : "var(--ink)", sub: "Complex + churning + low/no coverage" },
+  const kpis = s.coverage_loaded ? [
+    { label: "Unprotected Hot", val: s.quadrants.unprotected_hot_potato, color: s.quadrants.unprotected_hot_potato > 0 ? "var(--crimson)" : "var(--ink)", sub: "Complex + churning + low coverage" },
     { label: "Covered Hot", val: s.quadrants.covered_hot_potato, color: s.quadrants.covered_hot_potato > 0 ? "var(--amber)" : "var(--ink)", sub: "Well-tested — safe to refactor" },
     { label: "Boiling / Cooling", val: `${s.boiling_over} / ${s.cooling_down}`, color: s.boiling_over > 0 ? "var(--crimson)" : "var(--green)", sub: `${s.early_warnings} early warning(s) · ΔC/Δt` },
-    { label: "Overall Coverage", val: s.overall_coverage_pct !== null ? `${s.overall_coverage_pct.toFixed(1)}%` : "n/a", color: "var(--ink)", sub: "Pass --coverage to enable" },
+    { label: "Overall Coverage", val: s.overall_coverage_pct !== null ? `${s.overall_coverage_pct.toFixed(1)}%` : "n/a", color: "var(--ink)", sub: "Branch/line coverage overlay" },
     { label: "Files / SLOC", val: s.total_files, color: "var(--ink)", sub: `${s.total_sloc.toLocaleString()} total SLOC` }
+  ] : [
+    { label: "Hot Potatoes", val: s.quadrants.hot_potato, color: s.quadrants.hot_potato > 0 ? "var(--crimson)" : "var(--ink)", sub: "High complexity × high velocity" },
+    { label: "Heating Up", val: s.quadrants.heating_up, color: "var(--orange)", sub: "Watch list before critical" },
+    { label: "Boiling / Cooling", val: `${s.boiling_over} / ${s.cooling_down}`, color: s.boiling_over > 0 ? "var(--crimson)" : "var(--green)", sub: `${s.early_warnings} early warning(s) · ΔC/Δt` },
+    { label: "Stable Complex", val: s.quadrants.stable_complex, color: "var(--blue)", sub: "Messy but quiet — leave alone" },
+    { label: "Files / SLOC", val: s.total_files, color: "var(--ink)", sub: `${s.total_sloc.toLocaleString()} SLOC · pass --coverage for risk split` }
   ];
   document.getElementById("kpi-grid").innerHTML = kpis.map(k => `
     <div class="kpi">
@@ -283,12 +290,14 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   const byPath = new Map(DATA.files.map(f => [f.path, f]));
 
   function renderLegend() {
+    const keys = s.coverage_loaded
+      ? ["unprotected_hot_potato", "covered_hot_potato", "heating_up", "stable_complex", "healthy"]
+      : ["hot_potato", "heating_up", "stable_complex", "healthy"];
     const el = document.getElementById("scatter-legend");
-    el.innerHTML = Object.entries(QUAD_META).map(([k, m]) => `
-      <span class="legend-item" data-q="${k}" style="opacity:${activeFilter === "all" || activeFilter === k ? 1 : 0.4}">
-        <span class="dot-swatch" style="background:${m.color}"></span>${m.label}
-      </span>
-    `).join("");
+    el.innerHTML = keys.map(k => {
+      const m = QUAD_META[k];
+      return `<span class="legend-item" data-q="${k}" style="opacity:${activeFilter === "all" || activeFilter === k ? 1 : 0.4}"><span class="dot-swatch" style="background:${m.color}"></span>${m.label}</span>`;
+    }).join("");
     el.querySelectorAll(".legend-item").forEach(i => i.addEventListener("click", () => { activeFilter = activeFilter === i.dataset.q ? "all" : i.dataset.q; renderAll(); }));
   }
 
@@ -342,11 +351,9 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     });
   }
 
-  const FILTER_DEFS = [
-    ["all", "All"], ["unprotected_hot_potato", "Unprotected"], ["covered_hot_potato", "Covered Hot"],
-    ["boiling_over", "Boiling Over"], ["early_warning", "Early Warn"], ["cooling_down", "Cooling Down"],
-    ["heating_up", "Heating Up"], ["stable_complex", "Stable Complex"], ["healthy", "Healthy"]
-  ];
+  const FILTER_DEFS = s.coverage_loaded
+    ? [["all", "All"], ["unprotected_hot_potato", "Unprotected"], ["covered_hot_potato", "Covered Hot"], ["boiling_over", "Boiling Over"], ["early_warning", "Early Warn"], ["cooling_down", "Cooling Down"], ["heating_up", "Heating Up"], ["stable_complex", "Stable Complex"], ["healthy", "Healthy"]]
+    : [["all", "All"], ["hot_potato", "Hot Potatoes"], ["boiling_over", "Boiling Over"], ["early_warning", "Early Warn"], ["cooling_down", "Cooling Down"], ["heating_up", "Heating Up"], ["stable_complex", "Stable Complex"], ["healthy", "Healthy"]];
   function renderFilters() {
     const wrap = document.getElementById("quadrant-filters");
     wrap.innerHTML = FILTER_DEFS.map(([k, l]) => `<button class="filter-pill ${activeFilter === k ? "active" : ""}" data-f="${k}">${l}</button>`).join("");
@@ -497,6 +504,7 @@ mod tests {
             summary: ScanSummary {
                 total_files: 0,
                 total_sloc: 0,
+                coverage_loaded: false,
                 overall_coverage_pct: None,
                 boiling_over: 0,
                 early_warnings: 0,

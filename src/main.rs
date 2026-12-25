@@ -270,6 +270,7 @@ fn run() -> Result<ExitCode> {
                 &mut single,
                 &series_map,
                 &cfg,
+                coverage_map.is_some(),
                 cfg.half_life_days()?,
                 now_ts,
             );
@@ -334,7 +335,14 @@ fn execute_scan(
         if !candidate_paths.is_empty() {
             let series_map =
                 analyze::sample_complexity_series(repo_root, &candidate_paths, since_days, now_ts, 6);
-            score::apply_complexity_velocity(&mut hotspots, &series_map, cfg, half_life_days, now_ts);
+            score::apply_complexity_velocity(
+                &mut hotspots,
+                &series_map,
+                cfg,
+                coverage_map.is_some(),
+                half_life_days,
+                now_ts,
+            );
         }
 
         let mut xray_targets: HashMap<String, Vec<FunctionMetrics>> = HashMap::new();
@@ -364,7 +372,7 @@ fn execute_scan(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| repo_root.display().to_string());
-    let summary = score::summarize(&hotspots);
+    let summary = score::summarize(&hotspots, coverage_map.is_some());
 
     let scan = ScanResult {
         schema_version: SCHEMA_VERSION,

@@ -164,6 +164,13 @@ fn test_scan_canonical_schema_v1_and_html_dashboard() {
     .unwrap();
 
     let html_path = root.join("dashboard.html");
+    // Without --coverage, hot files must report "hot_potato" (never "unprotected_hot_potato")
+    let no_cov = hot_potato(root, &["scan", "--format", "json"]);
+    assert!(no_cov.status.success());
+    let no_cov_json: serde_json::Value = serde_json::from_slice(&no_cov.stdout).unwrap();
+    assert_eq!(no_cov_json["summary"]["coverage_loaded"], false);
+    assert_eq!(no_cov_json["files"][0]["quadrant"], "hot_potato");
+
     let out = hot_potato(
         root,
         &[

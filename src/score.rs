@@ -108,6 +108,7 @@ pub fn score_repo(
                 complexity_norm,
                 velocity_norm,
                 coverage.as_ref().map(|c| c.percent),
+                coverage_map.is_some(),
                 cfg.coverage.min_safe_pct,
                 cfg.policy.hotspot_threshold,
                 cfg.policy.warning_threshold,
@@ -210,6 +211,7 @@ pub fn apply_complexity_velocity(
     hotspots: &mut [FileHotspot],
     series_map: &HashMap<String, Vec<ComplexityPoint>>,
     cfg: &Config,
+    coverage_loaded: bool,
     half_life_days: f64,
     now_ts: i64,
 ) {
@@ -256,6 +258,7 @@ pub fn apply_complexity_velocity(
                 h.complexity_norm,
                 h.velocity_norm,
                 h.coverage.as_ref().map(|c| c.percent),
+                coverage_loaded,
                 cfg.coverage.min_safe_pct,
                 cfg.policy.hotspot_threshold,
                 cfg.policy.warning_threshold,
@@ -280,7 +283,7 @@ pub fn apply_complexity_velocity(
     });
 }
 
-pub fn summarize(hotspots: &[FileHotspot]) -> ScanSummary {
+pub fn summarize(hotspots: &[FileHotspot], coverage_loaded: bool) -> ScanSummary {
     let mut quadrants = QuadrantCounts::default();
     let mut total_sloc = 0u64;
     let (mut boiling_over, mut early_warnings, mut cooling_down) = (0, 0, 0);
@@ -290,6 +293,7 @@ pub fn summarize(hotspots: &[FileHotspot]) -> ScanSummary {
     for h in hotspots {
         total_sloc += h.sloc as u64;
         match h.quadrant {
+            Quadrant::HotPotato => quadrants.hot_potato += 1,
             Quadrant::UnprotectedHotPotato => quadrants.unprotected_hot_potato += 1,
             Quadrant::CoveredHotPotato => quadrants.covered_hot_potato += 1,
             Quadrant::HeatingUp => quadrants.heating_up += 1,
@@ -326,6 +330,7 @@ pub fn summarize(hotspots: &[FileHotspot]) -> ScanSummary {
     ScanSummary {
         total_files: hotspots.len(),
         total_sloc,
+        coverage_loaded,
         overall_coverage_pct,
         boiling_over,
         early_warnings,
@@ -360,19 +365,25 @@ pub fn classify_trajectory(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn classify_quadrant(
     score: f64,
     complexity_norm: f64,
     velocity_norm: f64,
     coverage_pct: Option<f64>,
+    coverage_loaded: bool,
     min_safe_pct: f64,
     hotspot_threshold: f64,
     warning_threshold: f64,
 ) -> Quadrant {
     if score >= hotspot_threshold {
-        match coverage_pct {
-            Some(pct) if pct >= min_safe_pct => Quadrant::CoveredHotPotato,
-            _ => Quadrant::UnprotectedHotPotato,
+        if !coverage_loaded {
+            Quadrant::HotPotato
+        } else {
+            match coverage_pct {
+                Some(pct) if pct >= min_safe_pct => Quadrant::CoveredHotPotato,
+                _ => Quadrant::UnprotectedHotPotato,
+            }
         }
     } else if score >= warning_threshold {
         Quadrant::HeatingUp
@@ -595,15 +606,20 @@ mod tests {
     #[test]
     fn test_geometric_mean_requires_both_signals() {
         assert_eq!(
-            classify_quadrant(0.0, 0.85, 0.0, None, 50.0, 70.0, 45.0),
+            classify_quadrant(0.0, 0.85, 0.0, None, false, 50.0, 70.0, 45.0),
             Quadrant::StableComplex
         );
+        // Without coverage loaded -> HotPotato (never falsely marked Unprotected!)
         assert_eq!(
-            classify_quadrant(82.0, 0.85, 0.80, Some(20.0), 50.0, 70.0, 45.0),
+            classify_quadrant(82.0, 0.85, 0.80, None, false, 50.0, 70.0, 45.0),
+            Quadrant::HotPotato
+        );
+        assert_eq!(
+            classify_quadrant(82.0, 0.85, 0.80, Some(20.0), true, 50.0, 70.0, 45.0),
             Quadrant::UnprotectedHotPotato
         );
         assert_eq!(
-            classify_quadrant(82.0, 0.85, 0.80, Some(80.0), 50.0, 70.0, 45.0),
+            classify_quadrant(82.0, 0.85, 0.80, Some(80.0), true, 50.0, 70.0, 45.0),
             Quadrant::CoveredHotPotato
         );
     }
