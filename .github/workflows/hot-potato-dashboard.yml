@@ -31,10 +31,12 @@ jobs:
           builtin-only: "true"
           issue: "true"
 
-      - name: Upload HTML Dashboard & Canonical JSON
+      - name: Upload HTML Dashboards & JSON Reports
         uses: actions/upload-artifact@v4
         with:
-          name: hot-potato-dashboard
+          name: code-health-dashboards
           path: |
             hot-potato-dashboard.html
             hot-potato-report.json
+            eww-gross-report.html
+            eww-gross-report.json
