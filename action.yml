@@ -1,0 +1,142 @@
+name: "Hot Potato — Code Hotspot Check & Dashboard"
+description: "Cross-reference code complexity with temporal git velocity: PR regression gate + Hotspot Dashboard Issue."
+branding:
+  icon: "flame"
+  color: "orange"
+
+inputs:
+  mode:
+    description: "Execution mode: 'pr' (default for pull requests) or 'dashboard' (updates a pinned GitHub Issue + uploads HTML/JSON artifacts)"
+    required: false
+    default: "pr"
+  base-ref:
+    description: "Base git ref for PR comparison (defaults to origin/${{ github.base_ref }})"
+    required: false
+    default: ""
+  advisory:
+    description: "Report regressions without failing the check (true/false)"
+    required: false
+    default: "false"
+  coverage-file:
+    description: "Optional coverage report path (lcov.info, coverage.json, or Go cover.out)"
+    required: false
+    default: ""
+  comment:
+    description: "Post or update a sticky PR comment via gh CLI (pr mode)"
+    required: false
+    default: "true"
+  allow-label:
+    description: "PR label that bypasses the regression gate"
+    required: false
+    default: "hot-potato:allow"
+  dashboard-title:
+    description: "Title for the Hotspot Dashboard Issue (dashboard mode)"
+    required: false
+    default: "🥔 Hot Potato Dashboard"
+  strict-shallow:
+    description: "Fail if repository is a shallow clone instead of only warning"
+    required: false
+    default: "false"
+  token:
+    description: "GitHub token for PR comments and Dashboard issue management"
+    required: false
+    default: "${{ github.token }}"
+  version:
+    description: "Release tag to download (e.g. v0.1.0) or 'source' to build from this action repo"
+    required: false
+    default: "source"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install hot-potato binary
+      shell: bash
+      run: |
+        set -euo pipefail
+        BIN_DIR="${RUNNER_TEMP}/hot-potato-bin"
+        mkdir -p "${BIN_DIR}"
+        if [ "${{ inputs.version }}" = "source" ]; then
+          cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml"
+          cp "${{ github.action_path }}/target/release/hot-potato" "${BIN_DIR}/hot-potato"
+        else
+          OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          ARCH="$(uname -m)"
+          case "${ARCH}" in
+            x86_64|amd64) ARCH="x86_64" ;;
+            arm64|aarch64) ARCH="aarch64" ;;
+          esac
+          URL="https://github.com/phin-tech/hot-potato/releases/download/${{ inputs.version }}/hot-potato-${OS}-${ARCH}.tar.gz"
+          curl -fsSL "${URL}" | tar -xz -C "${BIN_DIR}"
+        fi
+        chmod +x "${BIN_DIR}/hot-potato"
+        echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+
+    - name: Run hot-potato (PR mode)
+      if: inputs.mode == 'pr'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR_NUM: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        BASE="${{ inputs.base-ref }}"
+        if [ -z "${BASE}" ]; then
+          BASE="${{ github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD~1' }}"
+        fi
+
+        ARGS=()
+        if [ -n "${{ inputs.coverage-file }}" ]; then
+          ARGS+=(--coverage "${{ inputs.coverage-file }}")
+        fi
+        ARGS+=(check --base "${BASE}" --format md --output "${RUNNER_TEMP}/hp-pr.md" --summary)
+        if [ "${{ inputs.advisory }}" = "true" ]; then
+          ARGS+=(--advisory)
+        fi
+        if [ "${{ inputs.strict-shallow }}" = "true" ]; then
+          ARGS+=(--strict-shallow)
+        fi
+        if [ -n "${PR_NUM}" ] && gh pr view "${PR_NUM}" --json labels -q ".labels[].name" | grep -Fxq "${{ inputs.allow-label }}"; then
+          ARGS+=(--allow-bypass)
+        fi
+
+        set +e
+        hot-potato "${ARGS[@]}"
+        EXIT_CODE=$?
+        set -e
+
+        cat "${RUNNER_TEMP}/hp-pr.md"
+
+        if [ "${{ inputs.comment }}" = "true" ] && [ -n "${PR_NUM}" ]; then
+          EXISTING_ID="$(gh api "repos/${{ github.repository }}/issues/${PR_NUM}/comments?per_page=100" \
+            --jq '.[] | select(.body | contains("<!-- hot-potato-pr-comment -->")) | .id' | head -n1 || true)"
+          if [ -n "${EXISTING_ID}" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${EXISTING_ID}" \
+              -F body=@"${RUNNER_TEMP}/hp-pr.md" >/dev/null
+          else
+            gh pr comment "${PR_NUM}" --body-file "${RUNNER_TEMP}/hp-pr.md" >/dev/null
+          fi
+        fi
+
+        exit "${EXIT_CODE}"
+
+    - name: Run hot-potato (Dashboard mode)
+      if: inputs.mode == 'dashboard'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        ARGS=()
+        if [ -n "${{ inputs.coverage-file }}" ]; then
+          ARGS+=(--coverage "${{ inputs.coverage-file }}")
+        fi
+        hot-potato "${ARGS[@]}" scan --format md --output "${RUNNER_TEMP}/hp-dashboard.md" --html hot-potato-dashboard.html
+        hot-potato "${ARGS[@]}" scan --format json --output hot-potato-report.json
+
+        EXISTING_ISSUE="$(gh issue list --state open --limit 100 --json number,body \
+          --jq '.[] | select(.body | contains("<!-- hot-potato-dashboard -->")) | .number' | head -n1 || true)"
+        if [ -n "${EXISTING_ISSUE}" ]; then
+          gh issue edit "${EXISTING_ISSUE}" --title "${{ inputs.dashboard-title }}" --body-file "${RUNNER_TEMP}/hp-dashboard.md"
+        else
+          gh issue create --title "${{ inputs.dashboard-title }}" --body-file "${RUNNER_TEMP}/hp-dashboard.md"
+        fi

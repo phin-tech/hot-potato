@@ -1,0 +1,259 @@
+use anyhow::{Context, Result};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+#[derive(Debug, Clone)]
+pub struct FileCoverage {
+    pub percent: f64,
+    pub kind: String,
+    pub stmts: u64,
+    pub missed: u64,
+    pub branches: u64,
+    pub missed_branches: u64,
+}
+
+/// Load coverage overlay from the 3 universal formats covering Jest/Vitest, pytest, Rust, and Go:
+/// - `lcov.info` (Jest, Vitest, pytest-cov, cargo-llvm-cov, tarpaulin)
+/// - `coverage.json` (`pytest-cov` / `coverage.py`, and Jest/Vitest `coverage-summary.json`)
+/// - Go `cover.out` (`go test -coverprofile=cover.out`)
+pub fn load_coverage(path: &Path, repo_root: &Path) -> Result<HashMap<String, FileCoverage>> {
+    let raw = fs::read_to_string(path)
+        .with_context(|| format!("failed to read coverage file {}", path.display()))?;
+    let trimmed = raw.trim_start();
+    let root_str = repo_root.to_string_lossy().replace('\\', "/");
+    let root_prefix = format!("{}/", root_str.trim_end_matches('/'));
+
+    let raw_map = if trimmed.starts_with('{') {
+        parse_json_coverage(trimmed)?
+    } else if trimmed.starts_with("mode:") {
+        parse_go_coverprofile(trimmed)
+    } else {
+        parse_lcov(trimmed)
+    };
+
+    Ok(raw_map
+        .into_iter()
+        .map(|(k, v)| {
+            let mut p = k.replace('\\', "/");
+            if let Some(stripped) = p.strip_prefix(&root_prefix) {
+                p = stripped.to_string();
+            }
+            (p.trim_start_matches("./").to_string(), v)
+        })
+        .collect())
+}
+
+pub fn lookup_coverage<'a>(
+    map: &'a HashMap<String, FileCoverage>,
+    rel_path: &str,
+) -> Option<&'a FileCoverage> {
+    if let Some(c) = map.get(rel_path) {
+        return Some(c);
+    }
+    let suffix = format!("/{rel_path}");
+    map.iter()
+        .find(|(k, _)| k.ends_with(&suffix))
+        .map(|(_, v)| v)
+}
+
+fn round1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+fn parse_lcov(raw: &str) -> HashMap<String, FileCoverage> {
+    let mut map = HashMap::new();
+    let mut cur_file: Option<String> = None;
+    let (mut lf, mut lh, mut brf, mut brh) = (0u64, 0u64, 0u64, 0u64);
+
+    for line in raw.lines() {
+        let l = line.trim();
+        if let Some(sf) = l.strip_prefix("SF:") {
+            cur_file = Some(sf.trim().to_string());
+            (lf, lh, brf, brh) = (0, 0, 0, 0);
+        } else if let Some(v) = l.strip_prefix("LF:") {
+            lf = v.parse().unwrap_or(0);
+        } else if let Some(v) = l.strip_prefix("LH:") {
+            lh = v.parse().unwrap_or(0);
+        } else if let Some(v) = l.strip_prefix("BRF:") {
+            brf = v.parse().unwrap_or(0);
+        } else if let Some(v) = l.strip_prefix("BRH:") {
+            brh = v.parse().unwrap_or(0);
+        } else if l == "end_of_record"
+            && let Some(file) = cur_file.take()
+        {
+            let (kind, pct) = if brf > 0 {
+                ("branch".to_string(), (brh as f64 / brf as f64) * 100.0)
+            } else if lf > 0 {
+                ("line".to_string(), (lh as f64 / lf as f64) * 100.0)
+            } else {
+                ("line".to_string(), 100.0)
+            };
+            map.insert(
+                file,
+                FileCoverage {
+                    percent: round1(pct),
+                    kind,
+                    stmts: lf,
+                    missed: lf.saturating_sub(lh),
+                    branches: brf,
+                    missed_branches: brf.saturating_sub(brh),
+                },
+            );
+        }
+    }
+    map
+}
+
+fn parse_json_coverage(raw: &str) -> Result<HashMap<String, FileCoverage>> {
+    let v: Value = serde_json::from_str(raw).context("failed to parse coverage JSON")?;
+    let mut map = HashMap::new();
+
+    // Python `coverage.py` / `pytest-cov` JSON
+    if let Some(files_obj) = v.get("files").and_then(|f| f.as_object()) {
+        for (path, entry) in files_obj {
+            if let Some(s) = entry.get("summary") {
+                let nb = s.get("num_branches").and_then(|x| x.as_u64()).unwrap_or(0);
+                let cb = s
+                    .get("covered_branches")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0);
+                let ns = s.get("num_statements").and_then(|x| x.as_u64()).unwrap_or(0);
+                let cl = s.get("covered_lines").and_then(|x| x.as_u64()).unwrap_or(0);
+                let (kind, pct) = if nb > 0 {
+                    ("branch".to_string(), (cb as f64 / nb as f64) * 100.0)
+                } else if let Some(p) = s.get("percent_covered").and_then(|x| x.as_f64()) {
+                    ("line".to_string(), p)
+                } else if ns > 0 {
+                    ("line".to_string(), (cl as f64 / ns as f64) * 100.0)
+                } else {
+                    ("line".to_string(), 100.0)
+                };
+                map.insert(
+                    path.clone(),
+                    FileCoverage {
+                        percent: round1(pct),
+                        kind,
+                        stmts: ns,
+                        missed: ns.saturating_sub(cl),
+                        branches: nb,
+                        missed_branches: nb.saturating_sub(cb),
+                    },
+                );
+            }
+        }
+        return Ok(map);
+    }
+
+    // Node/TS Jest/Vitest/Istanbul `coverage-summary.json`
+    if let Some(root_obj) = v.as_object() {
+        for (path, entry) in root_obj {
+            if path == "total" || path == "meta" {
+                continue;
+            }
+            let b = entry.get("branches");
+            let l = entry.get("lines").or_else(|| entry.get("statements"));
+            let bt = b.and_then(|x| x.get("total")).and_then(|x| x.as_u64()).unwrap_or(0);
+            let bc = b.and_then(|x| x.get("covered")).and_then(|x| x.as_u64()).unwrap_or(0);
+            let lt = l.and_then(|x| x.get("total")).and_then(|x| x.as_u64()).unwrap_or(0);
+            let lc = l.and_then(|x| x.get("covered")).and_then(|x| x.as_u64()).unwrap_or(0);
+
+            let (kind, pct) = if bt > 0 {
+                let p = b
+                    .and_then(|x| x.get("pct"))
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or((bc as f64 / bt as f64) * 100.0);
+                ("branch".to_string(), p)
+            } else if lt > 0 {
+                let p = l
+                    .and_then(|x| x.get("pct"))
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or((lc as f64 / lt as f64) * 100.0);
+                ("line".to_string(), p)
+            } else {
+                continue;
+            };
+            map.insert(
+                path.clone(),
+                FileCoverage {
+                    percent: round1(pct),
+                    kind,
+                    stmts: lt,
+                    missed: lt.saturating_sub(lc),
+                    branches: bt,
+                    missed_branches: bt.saturating_sub(bc),
+                },
+            );
+        }
+    }
+    Ok(map)
+}
+
+fn parse_go_coverprofile(raw: &str) -> HashMap<String, FileCoverage> {
+    let mut totals: HashMap<String, (u64, u64)> = HashMap::new();
+    for line in raw.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with("mode:") {
+            continue;
+        }
+        let parts: Vec<&str> = l.split_whitespace().collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let Some((file, _)) = parts[0].split_once(':') else {
+            continue;
+        };
+        let stmts: u64 = parts[1].parse().unwrap_or(0);
+        let count: u64 = parts[2].parse().unwrap_or(0);
+        let entry = totals.entry(file.to_string()).or_insert((0, 0));
+        entry.1 += stmts;
+        if count > 0 {
+            entry.0 += stmts;
+        }
+    }
+    totals
+        .into_iter()
+        .map(|(file, (cov, tot))| {
+            let pct = if tot > 0 {
+                (cov as f64 / tot as f64) * 100.0
+            } else {
+                100.0
+            };
+            (
+                file,
+                FileCoverage {
+                    percent: round1(pct),
+                    kind: "line".to_string(),
+                    stmts: tot,
+                    missed: tot.saturating_sub(cov),
+                    branches: 0,
+                    missed_branches: 0,
+                },
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_lcov_json_and_go() {
+        let lcov = "SF:src/a.ts\nLF:10\nLH:8\nBRF:4\nBRH:1\nend_of_record\n";
+        let lm = parse_lcov(lcov);
+        assert_eq!(lm["src/a.ts"].percent, 25.0);
+        assert_eq!(lm["src/a.ts"].kind, "branch");
+
+        let py = r#"{"files":{"src/b.py":{"summary":{"num_statements":20,"covered_lines":10,"num_branches":10,"covered_branches":3}}}}"#;
+        assert_eq!(parse_json_coverage(py).unwrap()["src/b.py"].percent, 30.0);
+
+        let js = r#"{"src/c.ts":{"branches":{"total":10,"covered":6,"pct":60}}}"#;
+        assert_eq!(parse_json_coverage(js).unwrap()["src/c.ts"].percent, 60.0);
+
+        let go = "mode: set\ngithub.com/x/y/pkg/d.go:1.1,5.2 4 1\ngithub.com/x/y/pkg/d.go:6.1,9.2 6 0\n";
+        let gm = parse_go_coverprofile(go);
+        assert_eq!(lookup_coverage(&gm, "pkg/d.go").unwrap().percent, 40.0);
+    }
+}

@@ -1,0 +1,37 @@
+# hot-potato configuration
+# See DESIGN.md for full documentation.
+
+since: 180d
+half_life: 90d
+max_files_per_commit: 50
+cleanup_commit_weight: 0.25      # down-weight net-deletion / cleanup commits
+include_tests: false
+top: 20
+
+exclude:
+  - "**/vendor/**"
+  - "**/node_modules/**"
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/target/**"
+  - "**/*.pb.go"
+  - "**/*.min.js"
+  - "**/*.d.ts"
+  - "**/package-lock.json"
+  - "**/yarn.lock"
+  - "**/pnpm-lock.yaml"
+  - "**/Cargo.lock"
+  - "**/go.sum"
+
+ignore_authors:
+  - "*[bot]*"
+  - "dependabot*"
+  - "renovate*"
+
+coverage:
+  min_safe_pct: 50.0             # < 50% = Unprotected Hot Potato; >= 50% = Covered Hot Potato
+
+policy:
+  hotspot_threshold: 70
+  warning_threshold: 45
+  min_complexity_delta: 2

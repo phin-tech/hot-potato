@@ -1,0 +1,467 @@
+use std::fmt::Write as _;
+
+use crate::model::{
+    CheckResult, ComplexityPoint, ExplainResult, FileCheckKind, FileCheckResult, FileHotspot,
+    Quadrant, ScanResult, Trajectory,
+};
+
+pub const PR_COMMENT_MARKER: &str = "<!-- hot-potato-pr-comment -->";
+pub const DASHBOARD_MARKER: &str = "<!-- hot-potato-dashboard -->";
+
+pub fn render_unicode_sparkline(series: &[ComplexityPoint]) -> String {
+    if series.len() < 2 {
+        return String::new();
+    }
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let min_v = series.iter().map(|p| p.cognitive).min().unwrap_or(0);
+    let max_v = series.iter().map(|p| p.cognitive).max().unwrap_or(0);
+    let span = max_v.saturating_sub(min_v);
+    series
+        .iter()
+        .map(|p| {
+            if span == 0 {
+                BARS[3]
+            } else {
+                let idx = ((p.cognitive - min_v) as f64 / span as f64 * 7.0).round() as usize;
+                BARS[idx.min(7)]
+            }
+        })
+        .collect()
+}
+
+pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
+    let mut out = String::new();
+    let has_cov = scan.summary.overall_coverage_pct.is_some();
+    let _ = writeln!(
+        out,
+        "🥔 hot-potato scan  (window: {}, half-life: {}, commits: {}, files: {})",
+        scan.meta.window,
+        scan.meta.half_life,
+        scan.meta.total_commits_analyzed,
+        scan.summary.total_files
+    );
+    if scan.meta.skipped_bulk_commits > 0 {
+        let _ = writeln!(
+            out,
+            "   filtered {} bulk commit(s) exceeding max_files_per_commit",
+            scan.meta.skipped_bulk_commits
+        );
+    }
+    if scan.meta.downweighted_cleanup_commits > 0 {
+        let _ = writeln!(
+            out,
+            "   down-weighted {} net-deletion/cleanup commit(s)",
+            scan.meta.downweighted_cleanup_commits
+        );
+    }
+    if scan.meta.is_shallow {
+        let _ = writeln!(
+            out,
+            "⚠️  WARNING: shallow git clone detected — use fetch-depth: 0 in CI for full velocity"
+        );
+    }
+    let _ = writeln!(out);
+
+    let shown: Vec<&FileHotspot> = scan.files.iter().take(top).collect();
+    if shown.is_empty() {
+        let _ = writeln!(out, "No source files matched the scan criteria.");
+        return out;
+    }
+
+    let col = if has_cov { "COV%" } else { "FIX%" };
+    let _ = writeln!(
+        out,
+        "{:<13} {:>5}  {:>5}  {:>4}  {:>5}  {:>5}  FILE",
+        "STATUS", "SCORE", "COG", "NEST", "CMTS", col
+    );
+    let _ = writeln!(out, "{}", "-".repeat(88));
+
+    for h in &shown {
+        let mut tags = format!(" [{}]", h.shape.tag(h.max_nesting));
+        if h.complexity_series.len() >= 2 {
+            let spark = render_unicode_sparkline(&h.complexity_series);
+            if matches!(
+                h.trajectory,
+                Trajectory::BoilingOver | Trajectory::EarlyWarning | Trajectory::CoolingDown
+            ) {
+                tags.push_str(&format!(
+                    " [{} {} ΔC {:+} {}]",
+                    h.trajectory.emoji(),
+                    h.trajectory.label(),
+                    h.complexity_delta,
+                    spark
+                ));
+            } else if !spark.is_empty() {
+                tags.push_str(&format!(" [{spark}]"));
+            }
+        }
+
+        let status = format!("{} {}", h.quadrant.emoji(), h.quadrant.label());
+        let metric_col = if has_cov {
+            h.coverage
+                .as_ref()
+                .map(|c| format!("{:>4.0}%", c.percent))
+                .unwrap_or_else(|| "   — ".into())
+        } else {
+            format!("{:>4.0}%", h.bug_fix_ratio * 100.0)
+        };
+        let _ = writeln!(
+            out,
+            "{:<13} {:>5.1}  {:>5}  {:>4}  {:>5}  {}  {}{}",
+            status, h.score, h.cognitive, h.max_nesting, h.commits, metric_col, h.path, tags
+        );
+
+        for f in h.functions.iter().take(2).filter(|f| f.cognitive > 0) {
+            let _ = writeln!(
+                out,
+                "              └─ fn {} (L{}-L{}): cog={}, cyc={}, {}, cmts={}, fn-score={:.1}",
+                f.name,
+                f.start_line,
+                f.end_line,
+                f.cognitive,
+                f.cyclomatic,
+                f.shape.tag(f.max_nesting),
+                f.commits,
+                f.score
+            );
+        }
+    }
+
+    let q = &scan.summary.quadrants;
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "Summary: 🔴 {} unprotected · 🟠 {} covered hot · 🟡 {} heating up · 🔵 {} stable complex · 🔥 {} boiling · ❄️ {} cooling",
+        q.unprotected_hot_potato,
+        q.covered_hot_potato,
+        q.heating_up,
+        q.stable_complex,
+        scan.summary.boiling_over,
+        scan.summary.cooling_down
+    );
+    out
+}
+
+pub fn render_scan_markdown(scan: &ScanResult, top: usize) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{DASHBOARD_MARKER}");
+    let _ = writeln!(out, "# 🥔 Hot Potato Report\n");
+    let _ = writeln!(
+        out,
+        "> Window: **{}** · Half-life: **{}** · Commits: **{}** · Files: **{}**\n",
+        scan.meta.window,
+        scan.meta.half_life,
+        scan.meta.total_commits_analyzed,
+        scan.summary.total_files
+    );
+    if scan.meta.is_shallow {
+        let _ = writeln!(
+            out,
+            "> ⚠️ **Shallow clone detected** — configure `actions/checkout` with `fetch-depth: 0`.\n"
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "| Status | Score | File | Worst Function | Cog / Shape | Trajectory (ΔC) | Commits | Cov |"
+    );
+    let _ = writeln!(out, "| :--- | ---: | :--- | :--- | :--- | :--- | ---: | ---: |");
+
+    for h in scan.files.iter().take(top) {
+        let worst = h
+            .functions
+            .first()
+            .map(|f| format!("`{}` (L{}, cog {})", f.name, f.start_line, f.cognitive))
+            .unwrap_or_else(|| "—".into());
+        let spark = render_unicode_sparkline(&h.complexity_series);
+        let traj = if h.complexity_series.len() >= 2 {
+            format!("{} {:+} `{}`", h.trajectory.emoji(), h.complexity_delta, spark)
+        } else {
+            "—".into()
+        };
+        let cov = h
+            .coverage
+            .as_ref()
+            .map(|c| {
+                if h.quadrant == Quadrant::UnprotectedHotPotato {
+                    format!("🩸 **{:.0}%**", c.percent)
+                } else {
+                    format!("{:.0}%", c.percent)
+                }
+            })
+            .unwrap_or_else(|| "—".into());
+        let _ = writeln!(
+            out,
+            "| {} {} | **{:.1}** | `{}` | {} | {} `{}` | {} | {} | {} |",
+            h.quadrant.emoji(),
+            h.quadrant.label(),
+            h.score,
+            h.path,
+            worst,
+            h.cognitive,
+            h.shape.tag(h.max_nesting),
+            traj,
+            h.commits,
+            cov
+        );
+    }
+
+    let cooling: Vec<&FileHotspot> = scan
+        .files
+        .iter()
+        .filter(|h| h.trajectory == Trajectory::CoolingDown)
+        .take(6)
+        .collect();
+    if !cooling.is_empty() {
+        let _ = writeln!(out, "\n### ❄️ Actively Cooling Down\n");
+        for h in cooling {
+            let spark = render_unicode_sparkline(&h.complexity_series);
+            let _ = writeln!(
+                out,
+                "- `{}`: ΔC **{:+}** ({:+.1} pts/30d) `{}`",
+                h.path, h.complexity_delta, h.complexity_velocity, spark
+            );
+        }
+    }
+    out
+}
+
+pub fn render_check_table(check: &CheckResult) -> String {
+    let mut out = String::new();
+    let header = if check.passed {
+        "🥔 hot-potato check: PASSED"
+    } else {
+        "🥔 hot-potato check: FAILED"
+    };
+    let _ = writeln!(out, "{header}  (base: {})", check.base_ref);
+    if check.is_shallow {
+        let _ = writeln!(out, "⚠️  WARNING: shallow git clone detected");
+    }
+    if check.allow_bypass {
+        let _ = writeln!(out, "🏷️  Bypass applied — gate overridden.");
+    }
+    if let Some(reason) = &check.fail_reason {
+        let _ = writeln!(out, "❌ Policy failure: {reason}");
+    }
+    let _ = writeln!(out);
+
+    let notable: Vec<_> = check
+        .files
+        .iter()
+        .filter(|f| f.kind != FileCheckKind::Clean)
+        .collect();
+    if notable.is_empty() {
+        let _ = writeln!(
+            out,
+            "✅ No hotspots regressed or touched across {} changed source file(s).",
+            check.files.len()
+        );
+        return out;
+    }
+
+    for f in notable {
+        let badge = match f.kind {
+            FileCheckKind::Regression => "🔴 REGRESSION",
+            FileCheckKind::TouchedHotspot => "🟡 HOTSPOT TOUCHED",
+            FileCheckKind::CooldownWin => "🟢 COOLDOWN WIN",
+            FileCheckKind::Clean => "✅ CLEAN",
+        };
+        let _ = writeln!(
+            out,
+            "{:<18} {}  (score: {:.1}, cog: {} -> {} [{:+}], commits: {})",
+            badge, f.path, f.hotspot_score, f.base_cognitive, f.head_cognitive, f.delta, f.commits
+        );
+        for fd in f.function_deltas.iter().take(4) {
+            let _ = writeln!(
+                out,
+                "                   └─ fn {} (L{}): {} -> {} ({:+})",
+                fd.name, fd.start_line, fd.base_cognitive, fd.head_cognitive, fd.delta
+            );
+        }
+    }
+    out
+}
+
+pub fn render_check_markdown(check: &CheckResult) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{PR_COMMENT_MARKER}");
+    let _ = writeln!(
+        out,
+        "{}\n",
+        if check.passed {
+            "## 🥔 Hot Potato Check — Passed"
+        } else {
+            "## 🥔 Hot Potato Check — Action Needed"
+        }
+    );
+    if check.is_shallow {
+        let _ = writeln!(
+            out,
+            "> ⚠️ **Shallow clone detected.** Set `fetch-depth: 0` in `actions/checkout`.\n"
+        );
+    }
+    if check.allow_bypass {
+        let _ = writeln!(out, "> 🏷️ Bypass applied — gate overridden for this PR.\n");
+    }
+    if let Some(reason) = &check.fail_reason {
+        let _ = writeln!(out, "> ❌ **Gate failed:** {reason}\n");
+    }
+
+    let groups: [(&str, FileCheckKind); 3] = [
+        ("### 🔴 Hotspot Regressions", FileCheckKind::Regression),
+        ("### 🟡 Touched Existing Hotspots (Advisory)", FileCheckKind::TouchedHotspot),
+        ("### 🟢 Cooldown Wins (Complexity Reduced!)", FileCheckKind::CooldownWin),
+    ];
+
+    let mut any = false;
+    for (heading, kind) in groups {
+        let rows: Vec<&FileCheckResult> = check.files.iter().filter(|f| f.kind == kind).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        any = true;
+        let _ = writeln!(out, "{heading}\n");
+        let _ = writeln!(
+            out,
+            "| File | Score | Cognitive (Base → Head) | Commits | Function Deltas |"
+        );
+        let _ = writeln!(out, "| :--- | ---: | ---: | ---: | :--- |");
+        for f in rows {
+            let fns = if f.function_deltas.is_empty() {
+                "—".into()
+            } else {
+                f.function_deltas
+                    .iter()
+                    .take(3)
+                    .map(|d| format!("`{}` ({:+})", d.name, d.delta))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let _ = writeln!(
+                out,
+                "| `{}` | {} **{:.1}** | {} → {} (**{:+}**) | {} | {} |",
+                f.path,
+                f.quadrant.emoji(),
+                f.hotspot_score,
+                f.base_cognitive,
+                f.head_cognitive,
+                f.delta,
+                f.commits,
+                fns
+            );
+        }
+        let _ = writeln!(out);
+    }
+
+    if !any {
+        let _ = writeln!(
+            out,
+            "✅ None of the {} changed source file(s) introduce hotspot regressions.",
+            check.files.len()
+        );
+    }
+    out
+}
+
+pub fn render_explain_table(exp: &ExplainResult) -> String {
+    let h = &exp.hotspot;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "🥔 hot-potato explain: {}  [{} {} | score {:.1}]",
+        h.path,
+        h.quadrant.emoji(),
+        h.quadrant.label(),
+        h.score
+    );
+    let _ = writeln!(
+        out,
+        "   Language: {}  |  SLOC: {}  |  Cognitive: {}  |  Cyclomatic: {}  |  Shape: {}",
+        h.language, h.sloc, h.cognitive, h.cyclomatic, h.shape.tag(h.max_nesting)
+    );
+    let cov = h
+        .coverage
+        .as_ref()
+        .map(|c| format!("{:.1}% ({})", c.percent, c.kind))
+        .unwrap_or_else(|| "n/a".into());
+    let _ = writeln!(
+        out,
+        "   Commits: {}  |  Velocity: {:.2}  |  Bug-Fix: {}/{} ({:.0}%)  |  Coverage: {}  |  Authors: {}",
+        h.commits,
+        h.velocity,
+        h.bug_fix_commits,
+        h.commits,
+        h.bug_fix_ratio * 100.0,
+        cov,
+        if h.authors.is_empty() {
+            "none".into()
+        } else {
+            h.authors.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+        }
+    );
+    if h.complexity_series.len() >= 2 {
+        let spark = render_unicode_sparkline(&h.complexity_series);
+        let pct = h
+            .complexity_delta_pct
+            .map(|p| format!(" ({p:+.0}%)"))
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "   Trajectory: {} {}  |  ΔC: {:+}{}  |  v_C: {:+.1} pts/30d  |  δ_C: {:+.2}/commit  |  {}",
+            h.trajectory.emoji(),
+            h.trajectory.label(),
+            h.complexity_delta,
+            pct,
+            h.complexity_velocity,
+            h.complexity_drift_per_commit,
+            spark
+        );
+    }
+
+    if !h.functions.is_empty() {
+        let _ = writeln!(out, "\nFunction X-Ray:");
+        let _ = writeln!(
+            out,
+            "  {:<28} {:>8}  {:>5}  {:>4}  {:>4}  {:>18}  {:>4}",
+            "FUNCTION", "LINES", "SCORE", "COG", "CYC", "SHAPE", "CMTS"
+        );
+        let _ = writeln!(out, "  {}", "-".repeat(82));
+        for f in &h.functions {
+            let _ = writeln!(
+                out,
+                "  {:<28} {:>8}  {:>5.1}  {:>4}  {:>4}  {:>18}  {:>4}",
+                truncate(&f.name, 28),
+                format!("{}-{}", f.start_line, f.end_line),
+                f.score,
+                f.cognitive,
+                f.cyclomatic,
+                f.shape.tag(f.max_nesting),
+                f.commits
+            );
+        }
+    }
+
+    if !exp.coupled_files.is_empty() {
+        let _ = writeln!(out, "\nTemporally Coupled Files:");
+        for c in &exp.coupled_files {
+            let _ = writeln!(
+                out,
+                "  • {}  ({} shared commits, {:.0}% co-change)",
+                c.path,
+                c.shared_commits,
+                c.coupling_ratio * 100.0
+            );
+        }
+    }
+    out
+}
+
+fn truncate(s: &str, max_len: usize) -> String {
+    if s.chars().count() <= max_len {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max_len.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}

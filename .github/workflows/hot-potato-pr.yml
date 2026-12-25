@@ -1,0 +1,24 @@
+name: Hot Potato PR Check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  hot-potato:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Hot Potato PR Check
+        uses: ./
+        with:
+          mode: pr
+          comment: "true"
