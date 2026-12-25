@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+use crate::config::TestGravity;
+
 pub const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -184,6 +186,7 @@ pub struct FileVelocity {
     pub bug_fix_ratio: f64,
     pub test_co_change_commits: u32,
     pub test_co_change_ratio: f64,
+    pub solo_test_commits: u32,
     pub last_commit_ts: i64,
 }
 
@@ -303,6 +306,29 @@ pub struct QuadrantCounts {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestHotspot {
+    pub path: String,
+    pub group: String,
+    pub gravity: TestGravity,
+    pub why: String,
+    pub sloc: u32,
+    pub cognitive: u32,
+    pub max_nesting: u32,
+    pub commits: u32,
+    pub velocity: f64,
+    pub lines_added: u64,
+    pub lines_deleted: u64,
+    pub rewrite_ratio: f64,
+    pub solo_commits: u32,
+    pub solo_ratio: f64,
+    pub fix_commits: u32,
+    pub coupled_prod_count: usize,
+    pub coupled_prod_files: Vec<CoupledFile>,
+    pub score: f64,
+    pub verdict: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanSummary {
     pub total_files: usize,
     pub total_sloc: u64,
@@ -311,6 +337,7 @@ pub struct ScanSummary {
     pub boiling_over: usize,
     pub early_warnings: usize,
     pub cooling_down: usize,
+    pub flagged_tests: usize,
     pub quadrants: QuadrantCounts,
 }
 
@@ -320,6 +347,7 @@ pub struct ScanResult {
     pub meta: ScanMeta,
     pub summary: ScanSummary,
     pub files: Vec<FileHotspot>,
+    pub test_hotspots: Vec<TestHotspot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -354,6 +382,14 @@ pub struct FileCheckResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HighGravityTestTouch {
+    pub path: String,
+    pub group: String,
+    pub gravity: TestGravity,
+    pub why: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckResult {
     pub base_ref: String,
     pub is_shallow: bool,
@@ -361,6 +397,7 @@ pub struct CheckResult {
     pub fail_reason: Option<String>,
     pub allow_bypass: bool,
     pub pr_touched_tests: bool,
+    pub high_gravity_tests_touched: Vec<HighGravityTestTouch>,
     pub files: Vec<FileCheckResult>,
 }
 

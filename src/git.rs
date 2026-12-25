@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::config::{Config, is_test_file};
+use crate::config::{Config, TestClassifier, is_likely_source_file, scopes_match};
 use crate::model::{CoupledFile, FileVelocity, FunctionMetrics, FunctionVelocity};
 
 const COMMIT_PREFIX: &str = "HP_COMMIT\x1f";
@@ -181,7 +181,12 @@ pub fn is_cleanup_commit(total_added: u64, total_deleted: u64, subject: &str) ->
     has_cleanup_word && total_deleted > total_added
 }
 
-pub fn collect_velocity(repo_root: &Path, cfg: &Config, now_ts: i64) -> Result<VelocityReport> {
+pub fn collect_velocity(
+    repo_root: &Path,
+    cfg: &Config,
+    classifier: &TestClassifier,
+    now_ts: i64,
+) -> Result<VelocityReport> {
     let since_days = cfg.since_days()?;
     let half_life_days = cfg.half_life_days()?;
     let author_globs = cfg.build_author_globset()?;
@@ -275,7 +280,16 @@ pub fn collect_velocity(repo_root: &Path, cfg: &Config, now_ts: i64) -> Result<V
             base_weight
         };
         let is_fix = is_bug_fix_subject(&commit.subject);
-        let commit_has_test = commit.changes.iter().any(|(p, _, _)| is_test_file(p));
+        let test_paths_in_commit: Vec<String> = commit
+            .changes
+            .iter()
+            .filter(|(p, _, _)| classifier.is_test_artifact(p))
+            .map(|(p, _, _)| p.clone())
+            .collect();
+        let commit_has_prod = commit
+            .changes
+            .iter()
+            .any(|(p, _, _)| !classifier.is_test_artifact(p) && is_likely_source_file(p));
 
         let mut seen_in_commit = HashSet::new();
         let mut c_paths = Vec::with_capacity(commit.changes.len());
@@ -303,7 +317,11 @@ pub fn collect_velocity(repo_root: &Path, cfg: &Config, now_ts: i64) -> Result<V
             if is_fix {
                 entry.bug_fix_commits += 1;
             }
-            if commit_has_test && !is_test_file(&path) {
+            if classifier.is_test_artifact(&path) {
+                if !commit_has_prod {
+                    entry.solo_test_commits += 1;
+                }
+            } else if test_paths_in_commit.iter().any(|tp| scopes_match(&path, tp)) {
                 entry.test_co_change_commits += 1;
             }
             if commit.ts > entry.last_commit_ts {
@@ -810,6 +828,7 @@ pub fn sample_file_history(
 pub fn temporal_coupling_split(
     target: &str,
     commit_files: &[Vec<String>],
+    classifier: &TestClassifier,
     top_n: usize,
 ) -> (Vec<CoupledFile>, Vec<CoupledFile>) {
     let mut target_commits = 0u32;
@@ -823,8 +842,10 @@ pub fn temporal_coupling_split(
                 if f == target {
                     continue;
                 }
-                if is_test_file(f) {
-                    *test_counts.entry(f.as_str()).or_default() += 1;
+                if classifier.is_test_artifact(f) {
+                    if scopes_match(target, f) {
+                        *test_counts.entry(f.as_str()).or_default() += 1;
+                    }
                 } else {
                     *prod_counts.entry(f.as_str()).or_default() += 1;
                 }
@@ -856,6 +877,51 @@ pub fn temporal_coupling_split(
     };
 
     (build(prod_counts, 2), build(test_counts, 1))
+}
+
+/// For a test artifact, return `(total_distinct_prod_files_co_changed, top_coupled_prod_files)`.
+pub fn coupled_prod_for_test(
+    test_path: &str,
+    commit_files: &[Vec<String>],
+    classifier: &TestClassifier,
+    top_n: usize,
+) -> (usize, Vec<CoupledFile>) {
+    let mut test_commits = 0u32;
+    let mut prod_counts: HashMap<&str, u32> = HashMap::new();
+
+    for files in commit_files {
+        if files.iter().any(|f| f == test_path) {
+            test_commits += 1;
+            for f in files {
+                if f == test_path || classifier.is_test_artifact(f) || !is_likely_source_file(f) {
+                    continue;
+                }
+                if scopes_match(f, test_path) {
+                    *prod_counts.entry(f.as_str()).or_default() += 1;
+                }
+            }
+        }
+    }
+
+    if test_commits == 0 {
+        return (0, Vec::new());
+    }
+    let total_distinct = prod_counts.len();
+    let mut coupled: Vec<CoupledFile> = prod_counts
+        .into_iter()
+        .map(|(path, shared)| CoupledFile {
+            path: path.to_string(),
+            shared_commits: shared,
+            coupling_ratio: shared as f64 / test_commits as f64,
+        })
+        .collect();
+    coupled.sort_by(|a, b| {
+        b.shared_commits
+            .cmp(&a.shared_commits)
+            .then_with(|| b.coupling_ratio.total_cmp(&a.coupling_ratio))
+    });
+    coupled.truncate(top_n);
+    (total_distinct, coupled)
 }
 
 #[cfg(test)]
@@ -910,12 +976,27 @@ mod tests {
             ],
             vec!["src/billing.ts".into(), "src/other.ts".into()],
         ];
-        let (prod, tests) = temporal_coupling_split("src/billing.ts", &commits, 5);
+        let classifier = TestClassifier::from_config(&crate::config::TestsConfig::default()).unwrap();
+        let (prod, tests) = temporal_coupling_split("src/billing.ts", &commits, &classifier, 5);
         assert_eq!(prod.len(), 1);
         assert_eq!(prod[0].path, "src/invoice.ts");
         assert_eq!(prod[0].shared_commits, 2);
         assert_eq!(tests.len(), 2);
         assert!(tests.iter().any(|t| t.path == "src/billing.test.ts"));
         assert!(tests.iter().any(|t| t.path == "tests/e2e_billing.test.ts"));
+    }
+
+    #[test]
+    fn test_monorepo_scoped_coupling_isolates_packages() {
+        let commits = vec![vec![
+            "editor/src/extensions/nodes.ts".into(),
+            "server/test/collab_channel_test.exs".into(),
+            "editor/test/codec.test.ts".into(),
+        ]];
+        let classifier = TestClassifier::from_config(&crate::config::TestsConfig::default()).unwrap();
+        let (_prod, tests) =
+            temporal_coupling_split("editor/src/extensions/nodes.ts", &commits, &classifier, 5);
+        assert_eq!(tests.len(), 1);
+        assert_eq!(tests[0].path, "editor/test/codec.test.ts");
     }
 }

@@ -204,6 +204,7 @@ fn run() -> Result<ExitCode> {
             strict_shallow,
         } => {
             let (base_commit, diff_entries) = git::diff_files(&repo_root, &base)?;
+            let classifier = cfg.build_test_classifier()?;
             let (scan, _, _) = execute_scan(&repo_root, &cfg, coverage_map.as_ref(), 0)?;
 
             if strict_shallow && scan.meta.is_shallow {
@@ -216,6 +217,7 @@ fn run() -> Result<ExitCode> {
                 &base_commit,
                 scan.meta.is_shallow,
                 &cfg,
+                &classifier,
                 &scan.files,
                 &diff_entries,
                 advisory,
@@ -287,8 +289,9 @@ fn run() -> Result<ExitCode> {
                 }
             }
 
+            let classifier = cfg.build_test_classifier()?;
             let (coupled_files, coupled_tests) =
-                git::temporal_coupling_split(&norm_file, &velocity_report.commit_files, 10);
+                git::temporal_coupling_split(&norm_file, &velocity_report.commit_files, &classifier, 10);
             hotspot.coupled_files = coupled_files.clone();
             hotspot.coupled_tests = coupled_tests.clone();
             let exp = ExplainResult {
@@ -317,16 +320,18 @@ fn execute_scan(
     let now_ts = now.timestamp();
     let since_days = cfg.since_days()?;
     let half_life_days = cfg.half_life_days()?;
+    let classifier = cfg.build_test_classifier()?;
 
     let discovered = analyze::discover_files(repo_root, cfg)?;
     let (velocity_report, complexities) = rayon::join(
-        || git::collect_velocity(repo_root, cfg, now_ts),
+        || git::collect_velocity(repo_root, cfg, &classifier, now_ts),
         || analyze::analyze_files(repo_root, &discovered),
     );
     let velocity_report = velocity_report?;
     let complexities = complexities?;
 
     let mut hotspots = score::score_repo(&complexities, &velocity_report, coverage_map, cfg);
+    let test_hotspots = score::score_test_hotspots(repo_root, &velocity_report, &classifier, cfg)?;
 
     if enrich_top_n > 0 {
         let candidate_paths: Vec<String> = hotspots
@@ -367,7 +372,7 @@ fn execute_scan(
 
         for h in hotspots.iter_mut().take(enrich_top_n) {
             let (prod_coupled, test_coupled) =
-                git::temporal_coupling_split(&h.path, &velocity_report.commit_files, 5);
+                git::temporal_coupling_split(&h.path, &velocity_report.commit_files, &classifier, 5);
             h.coupled_files = prod_coupled;
             h.coupled_tests = test_coupled;
         }
@@ -378,7 +383,7 @@ fn execute_scan(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| repo_root.display().to_string());
-    let summary = score::summarize(&hotspots, coverage_map.is_some());
+    let summary = score::summarize(&hotspots, &test_hotspots, coverage_map.is_some());
 
     let scan = ScanResult {
         schema_version: SCHEMA_VERSION,
@@ -397,6 +402,7 @@ fn execute_scan(
         },
         summary,
         files: hotspots,
+        test_hotspots,
     };
 
     Ok((scan, complexities, velocity_report))

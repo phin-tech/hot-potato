@@ -93,6 +93,10 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   .b-stable_complex { background: var(--blue-bg); color: var(--blue); border: 1px solid #bfdbfe; }
   .b-cooling_down { background: var(--green-bg); color: var(--green); border: 1px solid #bbf7d0; }
   .b-healthy, .b-chronic, .b-steady, .b-shape { background: var(--surface-subtle); color: var(--ink-faint); border: 1px solid var(--border); }
+  .b-grav-critical { background: var(--crimson-bg); color: var(--crimson); border: 1px solid #fecaca; }
+  .b-grav-high { background: var(--orange-bg); color: var(--orange); border: 1px solid #fed7aa; }
+  .b-grav-medium { background: var(--amber-bg); color: var(--amber); border: 1px solid #fde68a; }
+  .b-grav-low { background: var(--blue-bg); color: var(--blue); border: 1px solid #bfdbfe; }
   .spark-cell { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
   .traj-chart { width: 100%; height: 150px; display: block; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 12px; }
   .drawer-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.35); z-index: 80; display: none; }
@@ -190,6 +194,36 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
           </tr>
         </thead>
         <tbody id="files-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" id="test-watch-card" style="display:none;">
+    <div class="card-head">
+      <div>
+        <h2>Test Slop &amp; Gravity Watch</h2>
+        <div class="card-sub">Churning, rewritten, or flaky test files weighted by group gravity (golden / business logic / integration / unit) &mdash; purely additive tests stay quiet</div>
+      </div>
+    </div>
+    <div class="controls">
+      <div id="test-group-filters" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Test File</th>
+            <th>Group</th>
+            <th class="right">Score</th>
+            <th class="right">Cmts</th>
+            <th class="right">Rewrite %</th>
+            <th class="right">Solo Edits</th>
+            <th class="right">Prod Fan-In</th>
+            <th class="right">Cog / Nest</th>
+            <th>Signal &amp; Why</th>
+          </tr>
+        </thead>
+        <tbody id="test-hotspots-tbody"></tbody>
       </table>
     </div>
   </section>
@@ -560,7 +594,39 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   document.getElementById("search-box").addEventListener("input", e => { searchQuery = e.target.value.trim().toLowerCase(); renderScatter(); renderTable(); });
   document.querySelectorAll("th.sortable").forEach(th => th.addEventListener("click", () => { const k = th.dataset.sort; if (sortKey === k) sortDesc = !sortDesc; else { sortKey = k; sortDesc = true; } renderTable(); }));
 
-  function renderAll() { renderLegend(); renderFilters(); renderScatter(); renderTable(); }
+  let activeTestGroup = "all";
+  function renderTestWatch() {
+    const tests = DATA.test_hotspots || [];
+    const card = document.getElementById("test-watch-card");
+    if (!tests.length) { card.style.display = "none"; return; }
+    card.style.display = "block";
+    const groups = ["all", ...Array.from(new Set(tests.map(t => t.group)))];
+    const fw = document.getElementById("test-group-filters");
+    fw.innerHTML = groups.map(g => `<button class="filter-pill ${activeTestGroup === g ? "active" : ""}" data-g="${esc(g)}">${g === "all" ? `All (${tests.length})` : esc(g)}</button>`).join("");
+    fw.querySelectorAll(".filter-pill").forEach(b => b.addEventListener("click", () => { activeTestGroup = b.dataset.g; renderTestWatch(); }));
+
+    const rows = tests.filter(t => activeTestGroup === "all" || t.group === activeTestGroup);
+    document.getElementById("test-hotspots-tbody").innerHTML = rows.map(t => {
+      const rwPct = Math.round((t.rewrite_ratio || 0) * 100);
+      const rwColor = rwPct >= 35 ? "var(--crimson)" : rwPct >= 20 ? "var(--amber)" : "var(--ink-muted)";
+      const soloColor = t.solo_commits >= 2 ? "var(--crimson)" : t.solo_commits > 0 ? "var(--amber)" : "var(--ink-muted)";
+      return `
+        <tr>
+          <td class="mono" style="font-size:12px;">${esc(t.path)}</td>
+          <td><span class="badge b-grav-${esc(t.gravity)}">${esc(t.group)} · ${esc(t.gravity)}</span></td>
+          <td class="right num" style="font-weight:700;">${t.score.toFixed(1)}</td>
+          <td class="right num">${t.commits}</td>
+          <td class="right num" style="color:${rwColor};font-weight:${rwPct >= 35 ? 700 : 500};">${rwPct}%</td>
+          <td class="right num" style="color:${soloColor};font-weight:${t.solo_commits >= 2 ? 700 : 500};">${t.solo_commits}/${t.commits}</td>
+          <td class="right num">${t.coupled_prod_count}</td>
+          <td class="right num">${t.cognitive} <span style="color:var(--ink-faint)">(d=${t.max_nesting})</span></td>
+          <td style="font-size:12px;color:var(--ink-muted);max-width:360px;">${esc(t.verdict)}</td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  function renderAll() { renderLegend(); renderFilters(); renderScatter(); renderTable(); renderTestWatch(); }
   renderAll();
 })();
 </script>
@@ -598,9 +664,11 @@ mod tests {
                 boiling_over: 0,
                 early_warnings: 0,
                 cooling_down: 0,
+                flagged_tests: 0,
                 quadrants: QuadrantCounts::default(),
             },
             files: Vec::new(),
+            test_hotspots: Vec::new(),
         };
         let html = render_html_dashboard(&scan).unwrap();
         assert!(html.contains(r#"<script id="hot-potato-data" type="application/json">"#));

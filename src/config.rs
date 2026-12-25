@@ -38,6 +38,231 @@ impl Default for CoverageConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TestGravity {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+impl TestGravity {
+    pub fn weight(self) -> f64 {
+        match self {
+            Self::Critical => 1.50,
+            Self::High => 1.25,
+            Self::Medium => 1.00,
+            Self::Low => 0.85,
+        }
+    }
+
+    pub fn is_high_stakes(self) -> bool {
+        matches!(self, Self::Critical | Self::High)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Critical => "CRITICAL",
+            Self::High => "HIGH",
+            Self::Medium => "MEDIUM",
+            Self::Low => "LOW",
+        }
+    }
+
+    pub fn emoji(self) -> &'static str {
+        match self {
+            Self::Critical => "🔴",
+            Self::High => "🟠",
+            Self::Medium => "🟡",
+            Self::Low => "🔵",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestGroupConfig {
+    pub name: String,
+    pub gravity: TestGravity,
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub why: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TestsConfig {
+    #[serde(default = "default_true")]
+    pub use_defaults: bool,
+    pub groups: Vec<TestGroupConfig>,
+}
+
+impl Default for TestsConfig {
+    fn default() -> Self {
+        Self {
+            use_defaults: true,
+            groups: Vec::new(),
+        }
+    }
+}
+
+pub fn default_test_groups() -> Vec<TestGroupConfig> {
+    vec![
+        TestGroupConfig {
+            name: "golden".into(),
+            gravity: TestGravity::Critical,
+            paths: vec![
+                "**/golden/**".into(),
+                "**/__snapshots__/**".into(),
+                "**/*.snap".into(),
+                "**/testdata/**".into(),
+            ],
+            why: Some(
+                "Ground-truth outputs — frequent rewrites risk rubber-stamping regressions.".into(),
+            ),
+        },
+        TestGroupConfig {
+            name: "business_logic".into(),
+            gravity: TestGravity::High,
+            paths: vec![
+                "**/domain/**".into(),
+                "**/contract/**".into(),
+                "**/acceptance/**".into(),
+                "**/scenarios/**".into(),
+                "**/spec/**/*_spec.*".into(),
+                "**/spec/**/*.spec.*".into(),
+            ],
+            why: Some(
+                "Core domain/business rules — verify specs changed rather than weakening assertions."
+                    .into(),
+            ),
+        },
+        TestGroupConfig {
+            name: "integration".into(),
+            gravity: TestGravity::Medium,
+            paths: vec![
+                "**/integration/**".into(),
+                "**/e2e/**".into(),
+                "**/*.e2e.*".into(),
+                "**/*_controller_test.*".into(),
+                "**/*_live_test.*".into(),
+                "**/*_channel_test.*".into(),
+                "**/*_api_test.*".into(),
+                "**/cli.test.*".into(),
+            ],
+            why: Some(
+                "Expected to move with routes/UI; watch solo edits (flakiness) and high nesting."
+                    .into(),
+            ),
+        },
+        TestGroupConfig {
+            name: "helper".into(),
+            gravity: TestGravity::Medium,
+            paths: vec![
+                "**/test/support/**".into(),
+                "**/tests/support/**".into(),
+                "**/conftest.py".into(),
+                "**/factories/**".into(),
+                "**/*_helper.*".into(),
+            ],
+            why: Some("Shared test harness — complex churning helpers hide magic setup.".into()),
+        },
+    ]
+}
+
+#[derive(Debug, Clone)]
+pub struct TestMatch {
+    pub group: String,
+    pub gravity: TestGravity,
+    pub why: String,
+}
+
+struct CompiledTestGroup {
+    name: String,
+    gravity: TestGravity,
+    why: String,
+    globs: GlobSet,
+}
+
+pub struct TestClassifier {
+    groups: Vec<CompiledTestGroup>,
+    default_unit_why: String,
+}
+
+impl TestClassifier {
+    pub fn from_config(cfg: &TestsConfig) -> Result<Self> {
+        let mut all_groups = cfg.groups.clone();
+        if cfg.use_defaults {
+            all_groups.extend(default_test_groups());
+        }
+        let mut compiled = Vec::with_capacity(all_groups.len());
+        for g in all_groups {
+            let mut b = GlobSetBuilder::new();
+            for p in &g.paths {
+                b.add(Glob::new(p)?);
+            }
+            let why = g.why.unwrap_or_else(|| match g.gravity {
+                TestGravity::Critical => {
+                    "High-stakes baseline — frequent rewrites risk silently masking regressions."
+                        .into()
+                }
+                TestGravity::High => {
+                    "High-gravity spec — verify requirement changed rather than weakening assertions."
+                        .into()
+                }
+                TestGravity::Medium => {
+                    "Watch for solo test edits (flakiness) and complex branching test logic.".into()
+                }
+                TestGravity::Low => {
+                    "High rewrites or wide prod fan-in indicate brittle mocks coupled to internals."
+                        .into()
+                }
+            });
+            compiled.push(CompiledTestGroup {
+                name: g.name,
+                gravity: g.gravity,
+                why,
+                globs: b.build()?,
+            });
+        }
+        Ok(Self {
+            groups: compiled,
+            default_unit_why:
+                "High rewrites or wide prod fan-in indicate brittle mocks coupled to internals."
+                    .into(),
+        })
+    }
+
+    /// Classify a file path if it belongs to a configured test/golden group or matches `is_test_file`.
+    pub fn classify(&self, rel_path: &str) -> Option<TestMatch> {
+        for g in &self.groups {
+            if g.globs.is_match(rel_path) {
+                return Some(TestMatch {
+                    group: g.name.clone(),
+                    gravity: g.gravity,
+                    why: g.why.clone(),
+                });
+            }
+        }
+        if is_test_file(rel_path) {
+            return Some(TestMatch {
+                group: "unit".into(),
+                gravity: TestGravity::Low,
+                why: self.default_unit_why.clone(),
+            });
+        }
+        None
+    }
+
+    pub fn is_test_artifact(&self, rel_path: &str) -> bool {
+        self.classify(rel_path).is_some()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -52,6 +277,7 @@ pub struct Config {
     pub ignore_authors: Vec<String>,
     pub coverage: CoverageConfig,
     pub policy: PolicyConfig,
+    pub tests: TestsConfig,
 }
 
 impl Default for Config {
@@ -99,6 +325,7 @@ impl Default for Config {
             ],
             coverage: CoverageConfig::default(),
             policy: PolicyConfig::default(),
+            tests: TestsConfig::default(),
         }
     }
 }
@@ -153,6 +380,73 @@ impl Config {
         }
         Ok(builder.build()?)
     }
+
+    pub fn build_test_classifier(&self) -> Result<TestClassifier> {
+        TestClassifier::from_config(&self.tests)
+    }
+}
+
+/// Infer the sub-package scope for monorepo-aware prod<->test co-change matching.
+/// Standard single-package roots (`src/`, `lib/`, `tests/`, etc.) map to `""` so they match each other,
+/// while distinct sub-packages (`editor/`, `server/`, `packages/billing/`) stay isolated.
+pub fn package_scope(rel_path: &str) -> String {
+    let mut parts = rel_path.split('/');
+    let Some(first) = parts.next() else {
+        return String::new();
+    };
+    let Some(second) = parts.next() else {
+        return String::new();
+    };
+    let first_lower = first.to_ascii_lowercase();
+    if matches!(
+        first_lower.as_str(),
+        "packages" | "apps" | "services" | "crates" | "libs" | "modules"
+    ) {
+        return format!("{first}/{second}");
+    }
+    if matches!(
+        first_lower.as_str(),
+        "src"
+            | "lib"
+            | "pkg"
+            | "cmd"
+            | "internal"
+            | "app"
+            | "test"
+            | "tests"
+            | "spec"
+            | "specs"
+            | "__tests__"
+            | "e2e"
+            | "integration"
+    ) {
+        return String::new();
+    }
+    first.to_string()
+}
+
+/// Extract normalized stem for companion prod<->test matching (e.g. `publishing_test.exs` -> `publishing`).
+pub fn companion_stem(rel_path: &str) -> String {
+    let fname = rel_path
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel_path)
+        .to_ascii_lowercase();
+    let no_ext = fname.split('.').next().unwrap_or(&fname);
+    let s = no_ext.strip_prefix("test_").unwrap_or(no_ext);
+    let s = s.strip_suffix("_test").unwrap_or(s);
+    let s = s.strip_suffix("_spec").unwrap_or(s);
+    s.to_string()
+}
+
+pub fn scopes_match(prod_path: &str, test_path: &str) -> bool {
+    let ps = package_scope(prod_path);
+    let ts = package_scope(test_path);
+    if ps.is_empty() || ts.is_empty() || ps == ts {
+        return true;
+    }
+    let p_stem = companion_stem(prod_path);
+    !p_stem.is_empty() && p_stem == companion_stem(test_path)
 }
 
 pub fn parse_duration_days(input: &str) -> Result<u64> {
@@ -261,5 +555,55 @@ mod tests {
         let set = cfg.build_author_globset().unwrap();
         assert!(set.is_match("dependabot[bot]@users.noreply.github.com"));
         assert!(!set.is_match("alice@example.com"));
+    }
+
+    #[test]
+    fn test_classifier_custom_groups_take_precedence() {
+        let yaml = r#"
+tests:
+  use_defaults: true
+  groups:
+    - name: discount-invariants
+      gravity: critical
+      paths: ["tests/discounts/**"]
+      why: "Discount rules — verify spec before mutating."
+"#;
+        let cfg: Config = serde_yaml::from_str(yaml).unwrap();
+        let c = cfg.build_test_classifier().unwrap();
+
+        let disc = c.classify("tests/discounts/promo_test.py").unwrap();
+        assert_eq!(disc.group, "discount-invariants");
+        assert_eq!(disc.gravity, TestGravity::Critical);
+
+        let snap = c.classify("renderer/test/__snapshots__/a.snap").unwrap();
+        assert_eq!(snap.group, "golden");
+        assert_eq!(snap.gravity, TestGravity::Critical);
+
+        let ctrl = c
+            .classify("server/test/alexandria_web/controllers/doc_controller_test.exs")
+            .unwrap();
+        assert_eq!(ctrl.group, "integration");
+        assert_eq!(ctrl.gravity, TestGravity::Medium);
+
+        let unit = c.classify("src/billing_test.go").unwrap();
+        assert_eq!(unit.group, "unit");
+        assert_eq!(unit.gravity, TestGravity::Low);
+
+        assert!(c.classify("src/billing.go").is_none());
+    }
+
+    #[test]
+    fn test_package_scopes_match_single_and_monorepo() {
+        // Single-package repo: src/ and tests/ both normalize to ""
+        assert!(scopes_match("src/score.rs", "tests/integration_test.rs"));
+        // Monorepo: separate packages do not cross-match
+        assert!(!scopes_match(
+            "editor/src/extensions/nodes.ts",
+            "server/test/collab_channel_test.exs"
+        ));
+        assert!(scopes_match(
+            "editor/src/extensions/nodes.ts",
+            "editor/test/codec.test.ts"
+        ));
     }
 }

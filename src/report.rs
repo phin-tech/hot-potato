@@ -156,6 +156,40 @@ pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
             scan.summary.cooling_down
         );
     }
+
+    let flagged_tests: Vec<_> = scan
+        .test_hotspots
+        .iter()
+        .filter(|t| t.score >= 35.0)
+        .take(8)
+        .collect();
+    if !flagged_tests.is_empty() {
+        let _ = writeln!(out, "\n🧪 Test Slop & Gravity Watch (top {}):", flagged_tests.len());
+        let _ = writeln!(
+            out,
+            "{:<15} {:>5}  {:>4}  {:>4}  {:>5}  {:>4}  FILE",
+            "GROUP", "SCORE", "CMTS", "RW%", "SOLO", "FAN"
+        );
+        let _ = writeln!(out, "{}", "-".repeat(88));
+        for t in flagged_tests {
+            let grp = format!("{} {}", t.gravity.emoji(), truncate(&t.group, 12));
+            let _ = writeln!(
+                out,
+                "{:<15} {:>5.1}  {:>4}  {:>3.0}%  {:>2}/{:<2}  {:>4}  {}  [cog={}, d={}]",
+                grp,
+                t.score,
+                t.commits,
+                t.rewrite_ratio * 100.0,
+                t.solo_commits,
+                t.commits,
+                t.coupled_prod_count,
+                t.path,
+                t.cognitive,
+                t.max_nesting
+            );
+            let _ = writeln!(out, "                └─ {}", t.verdict);
+        }
+    }
     out
 }
 
@@ -250,6 +284,37 @@ pub fn render_scan_markdown(scan: &ScanResult, top: usize) -> String {
             );
         }
     }
+
+    let flagged_tests: Vec<_> = scan
+        .test_hotspots
+        .iter()
+        .filter(|t| t.score >= 35.0)
+        .take(10)
+        .collect();
+    if !flagged_tests.is_empty() {
+        let _ = writeln!(out, "\n### 🧪 Test Slop & Gravity Watch\n");
+        let _ = writeln!(
+            out,
+            "| Group | Score | File | Commits | Rewrite% | Solo | Prod Fan-In | Why |"
+        );
+        let _ = writeln!(out, "| :--- | ---: | :--- | ---: | ---: | ---: | ---: | :--- |");
+        for t in flagged_tests {
+            let _ = writeln!(
+                out,
+                "| {} `{}` | **{:.1}** | `{}` | {} | {:.0}% | {}/{} | {} | {} |",
+                t.gravity.emoji(),
+                t.group,
+                t.score,
+                t.path,
+                t.commits,
+                t.rewrite_ratio * 100.0,
+                t.solo_commits,
+                t.commits,
+                t.coupled_prod_count,
+                t.verdict
+            );
+        }
+    }
     out
 }
 
@@ -277,13 +342,28 @@ pub fn render_check_table(check: &CheckResult) -> String {
         .iter()
         .filter(|f| f.kind != FileCheckKind::Clean)
         .collect();
-    if notable.is_empty() {
+    if notable.is_empty() && check.high_gravity_tests_touched.is_empty() {
         let _ = writeln!(
             out,
             "✅ No hotspots regressed or touched across {} changed source file(s).",
             check.files.len()
         );
         return out;
+    }
+    if !check.high_gravity_tests_touched.is_empty() {
+        let _ = writeln!(out, "⚖️  High-Gravity Tests Modified (Advisory):");
+        for t in &check.high_gravity_tests_touched {
+            let _ = writeln!(
+                out,
+                "   {} [{} / {}] {} — {}",
+                t.gravity.emoji(),
+                t.group,
+                t.gravity.label(),
+                t.path,
+                t.why
+            );
+        }
+        let _ = writeln!(out);
     }
     let touched_hotspot = notable
         .iter()
@@ -394,6 +474,25 @@ pub fn render_check_markdown(check: &CheckResult) -> String {
                 f.delta,
                 f.commits,
                 fns
+            );
+        }
+        let _ = writeln!(out);
+    }
+
+    if !check.high_gravity_tests_touched.is_empty() {
+        any = true;
+        let _ = writeln!(out, "### ⚖️ High-Gravity Tests Modified (Advisory)\n");
+        let _ = writeln!(out, "| Gravity | Group | File | Why It Matters |");
+        let _ = writeln!(out, "| :--- | :--- | :--- | :--- |");
+        for t in &check.high_gravity_tests_touched {
+            let _ = writeln!(
+                out,
+                "| {} {} | `{}` | `{}` | {} |",
+                t.gravity.emoji(),
+                t.gravity.label(),
+                t.group,
+                t.path,
+                t.why
             );
         }
         let _ = writeln!(out);

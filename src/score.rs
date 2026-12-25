@@ -5,13 +5,14 @@ use std::fs;
 use std::path::Path;
 
 use crate::analyze::{self, is_generated_source};
-use crate::config::{Config, is_likely_source_file, is_test_file};
+use crate::config::{Config, TestClassifier, TestGravity, is_likely_source_file, is_test_file};
 use crate::coverage::{FileCoverage, lookup_coverage};
 use crate::git::{self, DiffEntry, DiffStatus, VelocityReport};
 use crate::model::{
     CheckResult, ComplexityPoint, ComplexityShape, CoverageInfo, FileCheckKind, FileCheckResult,
     FileComplexity, FileHotspot, FunctionDelta, FunctionHotspot, FunctionMetrics,
-    FunctionVelocity, Quadrant, QuadrantCounts, ScanSummary, Trajectory,
+    FunctionVelocity, HighGravityTestTouch, Quadrant, QuadrantCounts, ScanSummary, TestHotspot,
+    Trajectory,
 };
 
 const FILE_COG_FLOOR: f64 = 40.0;
@@ -288,7 +289,11 @@ pub fn apply_complexity_velocity(
     });
 }
 
-pub fn summarize(hotspots: &[FileHotspot], coverage_loaded: bool) -> ScanSummary {
+pub fn summarize(
+    hotspots: &[FileHotspot],
+    test_hotspots: &[TestHotspot],
+    coverage_loaded: bool,
+) -> ScanSummary {
     let mut quadrants = QuadrantCounts::default();
     let mut total_sloc = 0u64;
     let (mut boiling_over, mut early_warnings, mut cooling_down) = (0, 0, 0);
@@ -332,6 +337,8 @@ pub fn summarize(hotspots: &[FileHotspot], coverage_loaded: bool) -> ScanSummary
         None
     };
 
+    let flagged_tests = test_hotspots.iter().filter(|t| t.score >= 35.0).count();
+
     ScanSummary {
         total_files: hotspots.len(),
         total_sloc,
@@ -340,7 +347,181 @@ pub fn summarize(hotspots: &[FileHotspot], coverage_loaded: bool) -> ScanSummary
         boiling_over,
         early_warnings,
         cooling_down,
+        flagged_tests,
         quadrants,
+    }
+}
+
+/// Score churning/mutated test files and golden fixtures using temporal signals
+/// (rewrite ratio, solo test mutations, fix-commit edits, prod fan-in) + embedded tree-sitter
+/// complexity on code tests, weighted by configured test group gravity.
+pub fn score_test_hotspots(
+    repo_root: &Path,
+    velocity_report: &VelocityReport,
+    classifier: &TestClassifier,
+    cfg: &Config,
+) -> Result<Vec<TestHotspot>> {
+    let exclude_globs = cfg.build_exclude_globset()?;
+    let mut candidates = Vec::new();
+    let mut vels = Vec::new();
+
+    for (path, fv) in &velocity_report.files {
+        if exclude_globs.is_match(path) {
+            continue;
+        }
+        let Some(matched) = classifier.classify(path) else {
+            continue;
+        };
+        let full_path = repo_root.join(path);
+        if !full_path.is_file() {
+            continue;
+        }
+        // Only evaluate test files with repeat activity (or critical-gravity files with deletions)
+        if fv.commits < 2 && !(matched.gravity == TestGravity::Critical && fv.lines_deleted > 0) {
+            continue;
+        }
+        if fv.velocity > 0.0 {
+            vels.push(fv.velocity);
+        }
+        candidates.push((path.clone(), fv, matched));
+    }
+
+    let vel_cap = percentile(&vels, 0.95).max(VELOCITY_FLOOR);
+    let mut out = Vec::with_capacity(candidates.len());
+
+    for (path, fv, matched) in candidates {
+        let total_churn = fv.lines_added + fv.lines_deleted;
+        let rewrite_ratio = if total_churn > 0 {
+            fv.lines_deleted as f64 / total_churn as f64
+        } else {
+            0.0
+        };
+        let solo_ratio = if fv.commits > 0 {
+            fv.solo_test_commits as f64 / fv.commits as f64
+        } else {
+            0.0
+        };
+
+        let (sloc, cognitive, max_nesting) = if let Ok(src) = fs::read_to_string(repo_root.join(&path))
+        {
+            if is_likely_source_file(&path) {
+                let fc = analyze::analyze_source(&path, &src);
+                (fc.sloc, fc.cognitive, fc.max_nesting)
+            } else {
+                let lines = src.lines().filter(|l| !l.trim().is_empty()).count() as u32;
+                (lines, 0, 0)
+            }
+        } else {
+            (0, 0, 0)
+        };
+
+        let (coupled_prod_count, coupled_prod_files) =
+            git::coupled_prod_for_test(&path, &velocity_report.commit_files, classifier, 5);
+
+        let vel_norm = log_norm(fv.velocity, vel_cap);
+        let complexity_factor = log_norm(cognitive as f64, 40.0);
+        let fan_in_factor = log_norm(coupled_prod_count as f64, 10.0);
+        let fix_critical_bonus =
+            if matched.gravity == TestGravity::Critical && fv.bug_fix_commits > 0 {
+                0.35
+            } else if matched.gravity == TestGravity::High
+                && fv.bug_fix_commits > 0
+                && rewrite_ratio >= 0.25
+            {
+                0.20
+            } else {
+                0.0
+            };
+
+        let intensity = (0.40 * rewrite_ratio
+            + 0.30 * solo_ratio
+            + 0.20 * complexity_factor
+            + 0.10 * fan_in_factor
+            + fix_critical_bonus)
+            .clamp(0.0, 1.0);
+
+        let score = (100.0 * (vel_norm * intensity).sqrt() * matched.gravity.weight())
+            .clamp(0.0, 100.0);
+        let score_rounded = (score * 10.0).round() / 10.0;
+
+        let verdict = build_test_verdict(
+            &matched.group,
+            matched.gravity,
+            &matched.why,
+            fv.commits,
+            rewrite_ratio,
+            fv.solo_test_commits,
+            fv.bug_fix_commits,
+            coupled_prod_count,
+            max_nesting,
+        );
+
+        out.push(TestHotspot {
+            path,
+            group: matched.group,
+            gravity: matched.gravity,
+            why: matched.why,
+            sloc,
+            cognitive,
+            max_nesting,
+            commits: fv.commits,
+            velocity: (fv.velocity * 100.0).round() / 100.0,
+            lines_added: fv.lines_added,
+            lines_deleted: fv.lines_deleted,
+            rewrite_ratio: (rewrite_ratio * 100.0).round() / 100.0,
+            solo_commits: fv.solo_test_commits,
+            solo_ratio: (solo_ratio * 100.0).round() / 100.0,
+            fix_commits: fv.bug_fix_commits,
+            coupled_prod_count,
+            coupled_prod_files,
+            score: score_rounded,
+            verdict,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| b.commits.cmp(&a.commits))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_test_verdict(
+    group: &str,
+    gravity: TestGravity,
+    why: &str,
+    commits: u32,
+    rewrite_ratio: f64,
+    solo_commits: u32,
+    fix_commits: u32,
+    coupled_prod_count: usize,
+    max_nesting: u32,
+) -> String {
+    let mut signals = Vec::new();
+    if gravity == TestGravity::Critical && fix_commits > 0 {
+        signals.push(format!("edited in {fix_commits} fix commit(s)"));
+    }
+    if rewrite_ratio >= 0.30 {
+        signals.push(format!("{:.0}% rewritten/deleted", rewrite_ratio * 100.0));
+    }
+    if solo_commits >= 2 {
+        signals.push(format!("{solo_commits}/{commits} solo test-only edits"));
+    } else if solo_commits == 1 && commits <= 3 {
+        signals.push("edited without prod changes".into());
+    }
+    if coupled_prod_count >= 5 {
+        signals.push(format!("coupled to {coupled_prod_count} prod files"));
+    }
+    if max_nesting >= 3 {
+        signals.push(format!("branching test logic (d={max_nesting})"));
+    }
+    if signals.is_empty() {
+        format!("[{group}] Mostly additive growth ({commits} commits). {why}")
+    } else {
+        format!("[{group}] {} — {why}", signals.join(", "))
     }
 }
 
@@ -449,6 +630,7 @@ pub fn evaluate_pr_check(
     base_commit: &str,
     is_shallow: bool,
     cfg: &Config,
+    classifier: &TestClassifier,
     all_hotspots: &[FileHotspot],
     diff_entries: &[DiffEntry],
     advisory: bool,
@@ -460,7 +642,21 @@ pub fn evaluate_pr_check(
 
     let pr_touched_tests = diff_entries
         .iter()
-        .any(|e| e.status != DiffStatus::Deleted && is_test_file(&e.path));
+        .any(|e| e.status != DiffStatus::Deleted && classifier.is_test_artifact(&e.path));
+
+    let mut high_gravity_tests_touched = Vec::new();
+    for entry in diff_entries {
+        if let Some(m) = classifier.classify(&entry.path)
+            && m.gravity.is_high_stakes()
+        {
+            high_gravity_tests_touched.push(HighGravityTestTouch {
+                path: entry.path.clone(),
+                group: m.group,
+                gravity: m.gravity,
+                why: m.why,
+            });
+        }
+    }
 
     let mut files = Vec::new();
     for entry in diff_entries {
@@ -572,6 +768,7 @@ pub fn evaluate_pr_check(
         fail_reason,
         allow_bypass,
         pr_touched_tests,
+        high_gravity_tests_touched,
         files,
     })
 }

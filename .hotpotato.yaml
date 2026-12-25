@@ -35,3 +35,14 @@ policy:
   hotspot_threshold: 70
   warning_threshold: 45
   min_complexity_delta: 2
+
+# Optional: classify test folders by gravity (custom groups match before built-ins).
+# Built-in defaults cover golden (critical), business_logic (high), integration (medium),
+# helper (medium), and unit (low).
+# tests:
+#   use_defaults: true
+#   groups:
+#     - name: discount-invariants
+#       gravity: critical
+#       paths: ["tests/discounts/**", "tests/pricing/**"]
+#       why: "Discount & pricing rules — never mutate assertions without a spec change."
