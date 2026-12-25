@@ -107,6 +107,16 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   .dm-v { font-size: 16px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
   .drawer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   .drawer h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-faint); margin: 16px 0 8px; }
+  .why-box { padding: 11px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); margin-bottom: 14px; font-size: 13px; line-height: 1.5; }
+  .why-box.tone-danger { background: var(--crimson-bg); border-color: #fecaca; color: #7f1d1d; }
+  .why-box.tone-safe { background: var(--amber-bg); border-color: #fde68a; color: #78350f; }
+  .why-box.tone-watch { background: var(--orange-bg); border-color: #fed7aa; color: #7c2d12; }
+  .why-box.tone-skip { background: var(--blue-bg); border-color: #bfdbfe; color: #1e3a8a; }
+  .why-box.tone-ok { background: var(--green-bg); border-color: #bbf7d0; color: #14532d; }
+  .why-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 3px; }
+  .guide-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .guide-item { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 13px; font-size: 12.5px; color: var(--ink-muted); }
+  .guide-item strong { color: var(--ink); display: block; margin-bottom: 2px; font-size: 12px; }
   .empty { color: var(--ink-faint); font-style: italic; padding: 10px 0; }
 </style>
 </head>
@@ -125,6 +135,21 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   </div>
 
   <section class="kpi-grid" id="kpi-grid"></section>
+
+  <section class="guide-strip" aria-label="Why refactor hotspots">
+    <div class="guide-item">
+      <strong>Why refactor Hot Potatoes?</strong>
+      Complex code that changes every week taxes every PR — slower reviews, deeper nesting, and compounding bugs. Simplifying it pays back on every future edit.
+    </div>
+    <div class="guide-item">
+      <strong>Why leave Stable Complex alone?</strong>
+      Messy code nobody touches isn't hurting velocity. Refactoring quiet, working files creates regression risk with little return.
+    </div>
+    <div class="guide-item">
+      <strong>How to act on this report</strong>
+      Refactor <b>Covered Hot</b> files directly (tests guard behavior). Wrap <b>Unprotected Hot</b> files in tests before splitting. Watch <b>Boiling Over</b> (ΔC &gt; 0) first.
+    </div>
+  </section>
 
   <section class="card">
     <div class="card-head">
@@ -405,11 +430,52 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     tbody.querySelectorAll("tr.clickable").forEach(tr => tr.addEventListener("click", () => { const f = byPath.get(tr.dataset.path); if (f) openDrawer(f); }));
   }
 
+  function whyRefactor(f) {
+    const topFn = (f.functions || []).find(fn => fn.cognitive > 0);
+    const fnLabel = topFn ? `${topFn.name} (L${topFn.start_line}-${topFn.end_line}, cog ${topFn.cognitive}, d=${topFn.max_nesting})` : null;
+    const trend = f.trajectory === "boiling_over" ? `getting harder on recent edits (ΔC ${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta})`
+      : f.trajectory === "early_warning" ? `gaining complexity quickly (ΔC ${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta})`
+      : f.trajectory === "cooling_down" ? `trending down (ΔC ${f.complexity_delta}) as refactoring lands`
+      : "with steady complexity";
+    const covStr = f.coverage ? `${f.coverage.percent.toFixed(0)}% ${f.coverage.kind} coverage` : "no recorded test coverage";
+
+    let title = "Why refactor?", tone = "tone-ok", text = "";
+    if (f.quadrant === "unprotected_hot_potato") {
+      title = "Why refactor — High payback, add tests first"; tone = "tone-danger";
+      text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}), with ${covStr}. Every edit here risks silent regressions. ${fnLabel ? `Wrap ${fnLabel} in characterization tests before splitting it.` : "Add characterization tests before restructuring."}`;
+    } else if (f.quadrant === "covered_hot_potato") {
+      title = "Why refactor — Best ROI right now (safe to split)"; tone = "tone-safe";
+      text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}), and protected by ${covStr}. ${fnLabel ? `You can safely decompose ${fnLabel} while the test suite catches regressions.` : "Safe to simplify while existing tests guard behavior."}`;
+    } else if (f.quadrant === "hot_potato") {
+      title = "Why refactor — Active maintenance tax"; tone = "tone-danger";
+      text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}). ${fnLabel ? `Simplifying ${fnLabel} pays back on every future edit.` : "Simplifying this file pays back on every future edit."} Pass --coverage to check test safety first.`;
+    } else if (f.quadrant === "heating_up") {
+      title = "Why refactor — Catch it early"; tone = "tone-watch";
+      text = `Not critical yet, but touched ${f.commits}× (${trend}, cognitive ${f.cognitive}). ${fnLabel ? `Cleaning up ${fnLabel} now is much cheaper than after it becomes a hot potato.` : "Cheaper to tighten now than after more branches pile on."}`;
+    } else if (f.quadrant === "stable_complex") {
+      title = "Why NOT refactor — Leave alone for now"; tone = "tone-skip";
+      text = `High complexity (${f.cognitive}), but barely touched (${f.commits} commit${f.commits === 1 ? "" : "s"}). Rewriting quiet, working code adds risk without velocity payback.`;
+    } else {
+      title = "No refactoring needed"; tone = "tone-ok";
+      text = `Manageable complexity (${f.cognitive}) and low churn (${f.commits} commit${f.commits === 1 ? "" : "s"}). Focus effort on the top-right quadrant instead.`;
+    }
+    if (f.shape === "flat_dispatcher" && f.quadrant !== "healthy") {
+      text += " Note: mostly flat dispatch (low nesting), so it is easier to follow than deeply nested logic of the same score.";
+    }
+    const topCoupled = (f.coupled_files || []).find(c => c.coupling_ratio >= 0.6);
+    if (topCoupled) {
+      text += ` Frequently changes with ${topCoupled.path} (${Math.round(topCoupled.coupling_ratio * 100)}% co-change) — consider clarifying the boundary between them.`;
+    }
+    return { title, tone, text };
+  }
+
   function buildAgentBrief(f) {
+    const why = whyRefactor(f);
     const topFns = (f.functions || []).slice(0, 5)
       .map(fn => `- \`${fn.name}\` (L${fn.start_line}-L${fn.end_line}): cog=${fn.cognitive}, cyc=${fn.cyclomatic}, nest=d${fn.max_nesting}, commits=${fn.commits}`).join("\n");
     return [
       `# Refactor Brief: \`${f.path}\``,
+      `- **Why:** ${why.text}`,
       `- **Quadrant:** \`${f.quadrant}\` (Score **${f.score.toFixed(1)}**, Trajectory \`${f.trajectory}\` ΔC ${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta})`,
       `- **Complexity:** cognitive ${f.cognitive} (max fn ${f.max_fn_cognitive}), max nesting d=${f.max_nesting} (${f.shape})`,
       `- **Velocity:** ${f.commits} commits (weighted ${f.velocity.toFixed(2)}), ${Math.round(f.bug_fix_ratio * 100)}% bug-fix`,
@@ -422,6 +488,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   function openDrawer(f) {
     const q = f.quadrant, qm = QUAD_META[q] || QUAD_META.healthy;
     const traj = f.trajectory, tm = TRAJ_META[traj] || TRAJ_META.steady;
+    const why = whyRefactor(f);
     document.getElementById("drawer-path").textContent = f.path;
     document.getElementById("drawer-badges").innerHTML = `
       <span class="badge b-${q}">${qm.label}</span>
@@ -436,6 +503,10 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     const coupledHtml = f.coupled_files.length ? `<ul style="padding-left:18px;margin:0;">${f.coupled_files.map(c => `<li style="margin-bottom:4px;"><span class="mono" style="font-size:12px;">${esc(c.path)}</span> — ${Math.round(c.coupling_ratio * 100)}% co-change (${c.shared_commits} commits)</li>`).join("")}</ul>` : '<div class="empty">No strongly coupled files.</div>';
 
     document.getElementById("drawer-body").innerHTML = `
+      <div class="why-box ${why.tone}">
+        <div class="why-title">${esc(why.title)}</div>
+        <div>${esc(why.text)}</div>
+      </div>
       <div class="drawer-actions">
         <button class="btn btn-primary" id="btn-copy-brief">Copy Agent Refactor Brief</button>
         <button class="btn" id="btn-dl-file-json">Download File JSON</button>

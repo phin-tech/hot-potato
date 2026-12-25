@@ -166,6 +166,10 @@ pub fn render_scan_markdown(scan: &ScanResult, top: usize) -> String {
         scan.meta.total_commits_analyzed,
         scan.summary.total_files
     );
+    let _ = writeln!(
+        out,
+        "> **Why refactor hotspots?** Complexity alone isn't worth fixing if nobody touches a file (`🔵 STABLE` = leave alone). Refactoring pays off on files that are *both* complex and frequently edited — especially **`🔥 BOILING OVER`** files getting harder on every PR. Refactor **`🟠 HOT COVERED`** directly; wrap **`🔴 UNPROTECTED`** in tests first.\n"
+    );
     if scan.meta.is_shallow {
         let _ = writeln!(
             out,
@@ -429,6 +433,7 @@ pub fn render_explain_table(exp: &ExplainResult) -> String {
             spark
         );
     }
+    let _ = writeln!(out, "\nWhy refactor?\n   {}", why_refactor(h));
 
     if !h.functions.is_empty() {
         let _ = writeln!(out, "\nFunction X-Ray:");
@@ -476,4 +481,83 @@ fn truncate(s: &str, max_len: usize) -> String {
         out.push('…');
         out
     }
+}
+
+pub fn why_refactor(h: &FileHotspot) -> String {
+    let top_fn = h
+        .functions
+        .first()
+        .filter(|f| f.cognitive > 0)
+        .map(|f| format!("`{}` (L{}-L{}, cog {}, d={})", f.name, f.start_line, f.end_line, f.cognitive, f.max_nesting));
+    let trend = match h.trajectory {
+        Trajectory::BoilingOver => format!("and getting harder on recent edits (ΔC {:+})", h.complexity_delta),
+        Trajectory::EarlyWarning => format!("and gaining complexity quickly (ΔC {:+})", h.complexity_delta),
+        Trajectory::CoolingDown => format!("though trending down (ΔC {:+}) as refactoring lands", h.complexity_delta),
+        _ => "with steady complexity".to_string(),
+    };
+    let cov_str = h
+        .coverage
+        .as_ref()
+        .map(|c| format!("{:.0}% {} coverage", c.percent, c.kind))
+        .unwrap_or_else(|| "no test coverage recorded".to_string());
+
+    let mut msg = match h.quadrant {
+        Quadrant::UnprotectedHotPotato => {
+            let target = top_fn
+                .as_deref()
+                .map(|t| format!(" Start by wrapping {t} in characterization tests before splitting it."))
+                .unwrap_or_else(|| " Add characterization tests before restructuring it.".into());
+            format!(
+                "High payback, high risk: changed {}× {}, cognitive {} (d={}), with {}. Every edit here risks silent regressions.{}",
+                h.commits, trend, h.cognitive, h.max_nesting, cov_str, target
+            )
+        }
+        Quadrant::CoveredHotPotato => {
+            let target = top_fn
+                .as_deref()
+                .map(|t| format!(" Safe to decompose {t} now while tests catch regressions."))
+                .unwrap_or_else(|| " Safe to refactor now while tests catch regressions.".into());
+            format!(
+                "Best refactoring ROI right now: changed {}× {}, cognitive {} (d={}), and backed by {}.{}",
+                h.commits, trend, h.cognitive, h.max_nesting, cov_str, target
+            )
+        }
+        Quadrant::HotPotato => {
+            let target = top_fn
+                .as_deref()
+                .map(|t| format!(" Simplifying {t} pays back on every future change."))
+                .unwrap_or_else(|| " Simplifying it pays back on every future change.".into());
+            format!(
+                "Active maintenance tax: changed {}× {}, cognitive {} (d={}).{} (Pass --coverage to check test safety first.)",
+                h.commits, trend, h.cognitive, h.max_nesting, target
+            )
+        }
+        Quadrant::HeatingUp => {
+            let target = top_fn
+                .as_deref()
+                .map(|t| format!(" Tightening {t} now is much cheaper than later."))
+                .unwrap_or_default();
+            format!(
+                "Early payback: changed {}× {} (cognitive {}, d={}).{}",
+                h.commits, trend, h.cognitive, h.max_nesting, target
+            )
+        }
+        Quadrant::StableComplex => format!(
+            "Leave alone for now: high complexity ({}), but barely touched ({} commit(s)). Rewriting quiet, working code creates churn without payback.",
+            h.cognitive, h.commits
+        ),
+        Quadrant::Healthy => "Low risk — manageable complexity and churn. No refactoring needed.".into(),
+    };
+
+    if h.shape == crate::model::ComplexityShape::FlatDispatcher && h.quadrant != Quadrant::Healthy {
+        msg.push_str(" Note: mostly flat dispatch (low nesting), so it is easier to read than deeply nested state machines of the same score.");
+    }
+    if let Some(c) = h.coupled_files.first().filter(|c| c.coupling_ratio >= 0.6) {
+        msg.push_str(&format!(
+            " Often changes alongside `{}` ({:.0}% co-change) — consider clarifying the boundary between them.",
+            c.path,
+            c.coupling_ratio * 100.0
+        ));
+    }
+    msg
 }
