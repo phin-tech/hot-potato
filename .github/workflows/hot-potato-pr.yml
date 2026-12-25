@@ -1,4 +1,4 @@
-name: Hot Potato PR Check
+name: CI & PR Checks
 
 on:
   pull_request:
@@ -9,7 +9,7 @@ permissions:
   pull-requests: write
 
 jobs:
-  hot-potato:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout full git history
@@ -17,8 +17,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run Hot Potato PR Check
+      - name: Test & Clippy
+        run: |
+          cargo test
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Run Hot Potato PR Check (self)
         uses: ./
         with:
           mode: pr
           comment: "true"
+
+      - name: Run eww-gross Code Hygiene Check
+        uses: phin-tech/eww-gross@main
+        with:
+          builtin-only: "true"

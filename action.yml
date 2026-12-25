@@ -10,7 +10,7 @@ inputs:
     required: false
     default: "pr"
   base-ref:
-    description: "Base git ref for PR comparison (defaults to origin/${{ github.base_ref }})"
+    description: "Base git ref for PR comparison (defaults to origin/<base_ref>)"
     required: false
     default: ""
   advisory:
@@ -81,7 +81,11 @@ runs:
         set -euo pipefail
         BASE="${{ inputs.base-ref }}"
         if [ -z "${BASE}" ]; then
-          BASE="${{ github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD~1' }}"
+          if [ -n "${{ github.base_ref }}" ]; then
+            BASE="origin/${{ github.base_ref }}"
+          else
+            BASE="HEAD~1"
+          fi
         fi
 
         ARGS=()

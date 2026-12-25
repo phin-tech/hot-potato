@@ -1,4 +1,4 @@
-name: Hot Potato Dashboard
+name: Hot Potato & eww-gross Dashboard
 
 on:
   push:
@@ -24,6 +24,12 @@ jobs:
         uses: ./
         with:
           mode: dashboard
+
+      - name: Update eww-gross Code Hygiene Issue
+        uses: phin-tech/eww-gross@main
+        with:
+          builtin-only: "true"
+          issue: "true"
 
       - name: Upload HTML Dashboard & Canonical JSON
         uses: actions/upload-artifact@v4
