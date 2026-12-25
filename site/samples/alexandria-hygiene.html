@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>eww-gross — alexandria</title>
+<style>
+  :root {
+    --bg: #f8fafc; --surface: #ffffff; --surface-subtle: #f1f5f9;
+    --border: #e2e8f0; --border-strong: #cbd5e1;
+    --ink: #0f172a; --ink-muted: #475569; --ink-faint: #64748b;
+    --crimson: #dc2626; --crimson-bg: #fef2f2;
+    --amber: #d97706; --amber-bg: #fffbeb;
+    --green: #15803d; --green-bg: #f0fdf4;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 14px; line-height: 1.5; }
+  .mono { font-family: var(--mono); }
+  .num { font-variant-numeric: tabular-nums; font-family: var(--mono); }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 56px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .pill { padding: 2px 8px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
+  .btn { cursor: pointer; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; }
+  .btn:hover { background: var(--surface-subtle); }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-faint); font-weight: 600; }
+  .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 11px; color: var(--ink-faint); margin-top: 2px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px; margin-bottom: 18px; }
+  .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 700; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .search-input { padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 13px; min-width: 240px; font-family: var(--mono); }
+  .filter-pill { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--ink-muted); font-size: 12px; cursor: pointer; font-weight: 500; }
+  .filter-pill.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-faint); font-weight: 600; white-space: nowrap; }
+  th.right, td.right { text-align: right; }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; font-family: var(--mono); white-space: nowrap; }
+  .b-clean { background: var(--green-bg); color: var(--green); border: 1px solid #bbf7d0; }
+  .b-findings { background: var(--amber-bg); color: var(--amber); border: 1px solid #fde68a; }
+  .b-error { background: var(--crimson-bg); color: var(--crimson); border: 1px solid #fecaca; }
+  .b-rule { background: var(--surface-subtle); color: var(--ink-muted); border: 1px solid var(--border); }
+  .empty { color: var(--ink-faint); font-style: italic; padding: 12px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>eww-gross Hygiene <span id="repo-name" class="mono" style="font-weight:500;color:var(--ink-muted)"></span></h1>
+      <div class="meta-row" id="meta-row"></div>
+    </div>
+    <button class="btn" id="btn-dl-json">Download JSON</button>
+  </header>
+
+  <section class="kpi-grid" id="kpi-grid"></section>
+
+  <section class="card">
+    <h2>Checks Summary</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Check</th><th>Category</th><th>Status</th><th class="right">Findings</th></tr></thead>
+        <tbody id="summary-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Findings Explorer</h2>
+    <div class="controls">
+      <input type="search" id="search-box" class="search-input" placeholder="Filter by file, rule, or message..." />
+      <div id="check-filters" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Check</th><th>Location</th><th>Rule</th><th>Detail</th></tr></thead>
+        <tbody id="findings-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<script id="eww-gross-data" type="application/json">{"schema_version":1,"date":"2026-12-25","repo":"alexandria","commit":"7589bc0","branch":"main","ecosystems":["generic"],"total_findings":22,"tool_errors":0,"checks":[{"id":"swallowed-errors","name":"Swallowed Errors (Py / JS / TS / Go / Rust / Elixir)","category":"builtin","status":"findings","count":6,"findings":[{"file":"editor/src/extensions/comments.ts","line":243,"rule":"empty-catch","message":"empty catch block: `catch { // Fall through to exact quote fallback }`"},{"file":"server/lib/alexandria/notifications.ex","line":153,"rule":"elixir-rescue-swallow","message":"broad `rescue _ -\u003e` silently swallows exception: `rescue _ -\u003e :ok`"},{"file":"server/lib/alexandria/renderer/node_adapter.ex","line":174,"rule":"elixir-rescue-swallow","message":"broad `rescue _ -\u003e` silently swallows exception: `rescue _ -\u003e :ok`"},{"file":"server/priv/static/app.js","line":158,"rule":"empty-catch","message":"empty catch block: `catch (_) {}`"},{"file":"server/priv/static/app.js","line":446,"rule":"empty-catch","message":"empty catch block: `catch (_) {}`"},{"file":"server/priv/static/theme.js","line":41,"rule":"empty-catch","message":"empty catch block: `catch { // Ignore storage errors (private browsing, etc.) }`"}]},{"id":"debug-leftovers","name":"Debug Leftovers (breakpoint / debugger / dbg! / IO.inspect)","category":"builtin","status":"clean","count":0},{"id":"clones","name":"Copy-Paste Clones (\u003e=10 normalized lines)","category":"builtin","status":"findings","count":12,"findings":[{"file":"editor/src/types.ts","line":85,"rule":"copy-paste-clone","message":"112L: editor/src/types.ts:85-237 \u003c-\u003e renderer/src/types.ts:76-228"},{"file":"editor/src/mermaid.ts","line":137,"rule":"copy-paste-clone","message":"59L: editor/src/mermaid.ts:137-219 \u003c-\u003e renderer/src/mermaid.ts:134-218"},{"file":"editor/src/mermaid.ts","line":60,"rule":"copy-paste-clone","message":"42L: editor/src/mermaid.ts:60-126 \u003c-\u003e renderer/src/mermaid.ts:57-126"},{"file":"editor/src/mermaid.ts","line":3,"rule":"copy-paste-clone","message":"41L: editor/src/mermaid.ts:3-54 \u003c-\u003e renderer/src/mermaid.ts:3-54"},{"file":"server/lib/alexandria_web/live/document_edit_live.ex","line":367,"rule":"copy-paste-clone","message":"20L: server/lib/alexandria_web/live/document_edit_live.ex:367-388 \u003c-\u003e server/lib/alexandria_web/live/document_live.ex:393-414"},{"file":"editor/src/types.ts","line":56,"rule":"copy-paste-clone","message":"18L: editor/src/types.ts:56-82 \u003c-\u003e renderer/src/types.ts:42-68"},{"file":"editor/src/types.ts","line":8,"rule":"copy-paste-clone","message":"16L: editor/src/types.ts:8-25 \u003c-\u003e renderer/src/types.ts:6-23"},{"file":"editor/src/types.ts","line":41,"rule":"copy-paste-clone","message":"13L: editor/src/types.ts:41-55 \u003c-\u003e renderer/src/types.ts:26-40"},{"file":"server/lib/alexandria/markdown.ex","line":1304,"rule":"copy-paste-clone","message":"12L: server/lib/alexandria/markdown.ex:1304-1315 \u003c-\u003e server/lib/alexandria/xml/normalizer.ex:450-461"},{"file":"server/lib/alexandria_web/components/reader_components.ex","line":263,"rule":"copy-paste-clone","message":"11L: server/lib/alexandria_web/components/reader_components.ex:263-273 \u003c-\u003e server/lib/alexandria_web/live/document_live.ex:462-472"},{"file":"server/lib/alexandria_web/components/reader_components.ex","line":378,"rule":"copy-paste-clone","message":"11L: server/lib/alexandria_web/components/reader_components.ex:378-388 \u003c-\u003e server/lib/alexandria_web/live/document_live.ex:462-472"},{"file":"server/lib/alexandria/mcp_server/resources.ex","line":99,"rule":"copy-paste-clone","message":"10L: server/lib/alexandria/mcp_server/resources.ex:99-111 \u003c-\u003e server/lib/alexandria_web/controllers/share_controller.ex:458-470"}]},{"id":"test-smells","name":"Static Test Smells (skip / sleep / tautology assertions)","category":"builtin","status":"findings","count":4,"findings":[{"file":"server/test/alexandria/renderer/node_adapter_test.exs","line":31,"rule":"tautology-assertion","message":"trivial always-true assertion: `assert true`"},{"file":"server/test/alexandria/review_decisions_test.exs","line":213,"rule":"test-sleep","message":"hardcoded sleep in test (flaky timing): `Process.sleep(50)`"},{"file":"server/test/alexandria/ydoc_room_test.exs","line":64,"rule":"test-sleep","message":"hardcoded sleep in test (flaky timing): `Process.sleep(10)`"},{"file":"server/test/alexandria/ydoc_room_test.exs","line":147,"rule":"test-sleep","message":"hardcoded sleep in test (flaky timing): `Process.sleep(450)`"}]}]}</script>
+<script>
+(function () {
+  const DATA = JSON.parse(document.getElementById("eww-gross-data").textContent);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
+
+  document.getElementById("repo-name").textContent = DATA.repo;
+  document.getElementById("meta-row").innerHTML = [
+    `<span class="pill">branch:${esc(DATA.branch)}</span>`,
+    `<span class="pill">commit:${esc(DATA.commit)}</span>`,
+    `<span class="pill">ecosystems:${esc((DATA.ecosystems || []).join(","))}</span>`,
+    `<span class="pill">${esc(DATA.date)}</span>`
+  ].join("");
+
+  document.getElementById("btn-dl-json").addEventListener("click", () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(DATA, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a"); a.href = url; a.download = `eww-gross-${DATA.repo}-${DATA.date}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  });
+
+  const checks = DATA.checks || [];
+  const cleanCount = checks.filter(c => c.status === "clean").length;
+  const kpis = [
+    { label: "Total Findings", val: DATA.total_findings, color: DATA.total_findings > 0 ? "var(--amber)" : "var(--green)", sub: `Across ${checks.length} check(s)` },
+    { label: "Clean Checks", val: `${cleanCount} / ${checks.length}`, color: "var(--green)", sub: "Zero smells detected" },
+    { label: "Tool Errors", val: DATA.tool_errors, color: DATA.tool_errors > 0 ? "var(--crimson)" : "var(--ink)", sub: "External runner errors" }
+  ];
+  document.getElementById("kpi-grid").innerHTML = kpis.map(k => `
+    <div class="kpi">
+      <div class="kpi-label">${esc(k.label)}</div>
+      <div class="kpi-val" style="color:${k.color}">${esc(k.val)}</div>
+      <div class="kpi-sub">${esc(k.sub)}</div>
+    </div>
+  `).join("");
+
+  document.getElementById("summary-tbody").innerHTML = checks.map(c => `
+    <tr>
+      <td style="font-weight:600;">${esc(c.name)}</td>
+      <td><span class="badge b-rule">${esc(c.category)}</span></td>
+      <td><span class="badge b-${esc(c.status)}">${esc(c.status)}</span></td>
+      <td class="right num" style="font-weight:700;">${c.count}</td>
+    </tr>
+  `).join("");
+
+  const flat = [];
+  for (const c of checks) {
+    for (const f of (c.findings || [])) {
+      flat.push({ checkId: c.id, checkName: c.name, file: f.file || "", line: f.line || 0, rule: f.rule || "", message: f.message || "" });
+    }
+  }
+
+  let activeCheck = "all", query = "";
+  function renderFilters() {
+    const wrap = document.getElementById("check-filters");
+    const defs = [["all", `All (${flat.length})`], ...checks.filter(c => c.count > 0).map(c => [c.id, `${c.id} (${c.count})`])];
+    wrap.innerHTML = defs.map(([id, label]) => `<button class="filter-pill ${activeCheck === id ? "active" : ""}" data-id="${esc(id)}">${esc(label)}</button>`).join("");
+    wrap.querySelectorAll(".filter-pill").forEach(b => b.addEventListener("click", () => { activeCheck = b.dataset.id; renderFilters(); renderFindings(); }));
+  }
+
+  function renderFindings() {
+    const rows = flat.filter(f => {
+      if (activeCheck !== "all" && f.checkId !== activeCheck) return false;
+      if (query) {
+        const hay = `${f.file} ${f.rule} ${f.message} ${f.checkId}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+    const tbody = document.getElementById("findings-tbody");
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="empty">No findings match the current filter.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map(f => `
+      <tr>
+        <td><span class="badge b-rule">${esc(f.checkId)}</span></td>
+        <td class="mono" style="font-size:12px;">${esc(f.file)}${f.line ? ":" + f.line : ""}</td>
+        <td>${f.rule ? `<span class="badge b-findings">${esc(f.rule)}</span>` : "—"}</td>
+        <td class="mono" style="font-size:12px;color:var(--ink-muted);word-break:break-word;">${esc(f.message)}</td>
+      </tr>
+    `).join("");
+  }
+
+  document.getElementById("search-box").addEventListener("input", e => { query = e.target.value.trim().toLowerCase(); renderFindings(); });
+  renderFilters();
+  renderFindings();
+})();
+</script>
+</body>
+</html>

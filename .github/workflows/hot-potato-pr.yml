@@ -26,6 +26,7 @@ jobs:
         uses: ./
         with:
           mode: pr
+          advisory: "true"
           comment: "true"
 
       - name: Run eww-gross Code Hygiene Check

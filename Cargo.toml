@@ -3,7 +3,7 @@ name = "hot-potato"
 version = "0.1.0"
 edition = "2024"
 description = "Cross-reference code complexity with temporal git velocity to find refactoring hotspots"
-license = "MIT"
+license = "Apache-2.0"
 repository = "https://github.com/phin-tech/hot-potato"
 
 [[bin]]

@@ -14,9 +14,9 @@ inputs:
     required: false
     default: ""
   advisory:
-    description: "Report regressions without failing the check (true/false)"
+    description: "Report regressions without failing the check (true/false; defaults to true until calibrated)"
     required: false
-    default: "false"
+    default: "true"
   coverage-file:
     description: "Optional coverage report path (lcov.info, coverage.json, or Go cover.out)"
     required: false

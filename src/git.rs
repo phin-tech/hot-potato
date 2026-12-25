@@ -1,10 +1,14 @@
 use anyhow::{Context, Result, bail};
+use rayon::prelude::*;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::analyze;
 use crate::config::{Config, TestClassifier, is_likely_source_file, scopes_match};
 use crate::model::{CoupledFile, FileVelocity, FunctionMetrics, FunctionVelocity};
 
@@ -334,7 +338,9 @@ pub fn collect_velocity(
                     .insert(commit.author.clone());
             }
         }
-        if c_paths.len() > 1 {
+        // Keep all eligible commits (including single-file commits) so temporal coupling
+        // denominators reflect true total commits rather than only multi-file commits.
+        if !c_paths.is_empty() {
             commit_files.push(c_paths);
         }
     };
@@ -447,149 +453,248 @@ pub fn collect_velocity(
     })
 }
 
-/// Stage 2: Function-level X-Ray.
-/// Streams `git log -p --unified=0` for ONLY the targeted files and maps hunk line ranges
-/// onto each function's `[start_line, end_line]` span.
+/// Stage 2: Function-level X-Ray using historical AST identity.
+/// For each targeted file (in parallel), parses eligible historical revisions with embedded
+/// tree-sitter and attributes commit velocity to a function only when that function's own
+/// source body changed (or was introduced) in that revision — immune to line-number drift.
 pub fn collect_function_velocity(
     repo_root: &Path,
     cfg: &Config,
     now_ts: i64,
     targets: &HashMap<String, Vec<FunctionMetrics>>,
 ) -> Result<HashMap<String, Vec<FunctionVelocity>>> {
-    let mut result: HashMap<String, Vec<FunctionVelocity>> = HashMap::new();
-    for (path, fns) in targets {
-        let fvs = fns
-            .iter()
-            .map(|f| FunctionVelocity {
-                name: f.name.clone(),
-                start_line: f.start_line,
-                end_line: f.end_line,
-                ..Default::default()
-            })
-            .collect();
-        result.insert(path.clone(), fvs);
-    }
-
     if targets.is_empty() {
-        return Ok(result);
+        return Ok(HashMap::new());
     }
 
     let since_days = cfg.since_days()?;
     let half_life_days = cfg.half_life_days()?;
     let author_globs = cfg.build_author_globset()?;
     let ignore_revs = load_blame_ignore_revs(repo_root);
+    let ignore_markers: Vec<String> = cfg
+        .ignore_commit_markers
+        .iter()
+        .map(|m| m.to_ascii_lowercase())
+        .collect();
 
-    let since_arg = format!("--since={} days ago", since_days);
-    // Include %b (commit body / trailers) collapsed on one line via %B? We use %x1f fields and %b with newlines stripped?
-    // Even cleaner: %s and %(trailers:unfold,separator=;) so commit header is strictly one line!
-    let format_arg = "--format=HP_COMMIT%x1f%H%x1f%ct%x1f%ae%x1f%s%x1f%(trailers:unfold,separator=;)";
+    let entries: Vec<(&String, &Vec<FunctionMetrics>)> = targets.iter().collect();
+    let per_file: Vec<(String, Vec<FunctionVelocity>)> = entries
+        .par_iter()
+        .map(|(path, head_fns)| {
+            let fvs = compute_file_function_velocity_ast(
+                repo_root,
+                path,
+                head_fns,
+                since_days,
+                half_life_days,
+                now_ts,
+                &author_globs,
+                &ignore_revs,
+                &ignore_markers,
+            );
+            ((*path).clone(), fvs)
+        })
+        .collect();
 
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(repo_root).args([
-        "log",
-        "--no-merges",
-        "--unified=0",
-        "-p",
-        &since_arg,
-        format_arg,
-        "--",
-    ]);
-    for path in targets.keys() {
-        cmd.arg(path);
+    Ok(per_file.into_iter().collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_file_function_velocity_ast(
+    repo_root: &Path,
+    rel_path: &str,
+    head_fns: &[FunctionMetrics],
+    since_days: u64,
+    half_life_days: f64,
+    now_ts: i64,
+    author_globs: &globset::GlobSet,
+    ignore_revs: &HashSet<String>,
+    ignore_markers: &[String],
+) -> Vec<FunctionVelocity> {
+    let mut fvs: Vec<FunctionVelocity> = head_fns
+        .iter()
+        .map(|f| FunctionVelocity {
+            name: f.name.clone(),
+            start_line: f.start_line,
+            end_line: f.end_line,
+            ..Default::default()
+        })
+        .collect();
+
+    if head_fns.is_empty() {
+        return fvs;
     }
 
-    let mut child = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("failed to spawn git log for function X-Ray")?;
+    let cutoff_ts = now_ts - (since_days as i64) * 86_400;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args([
+            "log",
+            "--no-merges",
+            "--follow",
+            "-n",
+            "40",
+            "--name-only",
+            "--format=HP_FN%x1f%H%x1f%ct%x1f%ae%x1f%s%x1f%(trailers:unfold,separator=;)",
+            "--",
+            rel_path,
+        ])
+        .output();
 
-    let stdout = child.stdout.take().context("missing git log stdout")?;
-    let reader = BufReader::new(stdout);
+    let Ok(out) = out else {
+        return fvs;
+    };
+    if !out.status.success() {
+        return fvs;
+    }
 
-    let mut cur_weight = 0.0_f64;
-    let mut cur_is_fix = false;
-    let mut cur_skip = true;
-    let mut cur_file: Option<String> = None;
-    let mut touched_in_commit: HashSet<(String, usize)> = HashSet::new();
+    struct Rev {
+        sha: String,
+        ts: i64,
+        is_fix: bool,
+        eligible: bool,
+        path_at_commit: String,
+    }
 
-    for line_res in reader.lines() {
-        let line = line_res.context("error reading git log -p output")?;
-        if let Some(rest) = line.strip_prefix(COMMIT_PREFIX) {
-            touched_in_commit.clear();
-            cur_file = None;
-            let parts: Vec<&str> = rest.splitn(4, '\x1f').collect();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut revs: Vec<Rev> = Vec::new();
+    let mut cur: Option<(String, i64, bool, bool)> = None;
+    let mut cur_path: Option<String> = None;
+
+    let flush_rev = |cur: &mut Option<(String, i64, bool, bool)>,
+                     cur_path: &mut Option<String>,
+                     revs: &mut Vec<Rev>| {
+        if let Some((sha, ts, is_fix, eligible)) = cur.take() {
+            revs.push(Rev {
+                sha,
+                ts,
+                is_fix,
+                eligible,
+                path_at_commit: cur_path.take().unwrap_or_else(|| rel_path.to_string()),
+            });
+        }
+    };
+
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix("HP_FN\x1f") {
+            flush_rev(&mut cur, &mut cur_path, &mut revs);
+            let parts: Vec<&str> = rest.splitn(5, '\x1f').collect();
             if parts.len() >= 4 {
-                let hash_lower = parts[0].to_ascii_lowercase();
+                let sha = parts[0].to_string();
                 let ts = parts[1].parse::<i64>().unwrap_or(now_ts);
                 let author = parts[2].trim();
                 let subject = parts[3];
-
-                let ignored_rev = ignore_revs
-                    .iter()
-                    .any(|ig| hash_lower.starts_with(ig.as_str()));
-                let ignored_author = author_globs.is_match(author.to_ascii_lowercase());
-                cur_skip = ignored_rev || ignored_author;
-
-                let age_days = ((now_ts - ts).max(0) as f64) / 86_400.0;
-                cur_weight = 0.5_f64.powf(age_days / half_life_days);
-                cur_is_fix = is_bug_fix_subject(subject);
-            } else {
-                cur_skip = true;
+                let trailers = parts.get(4).copied().unwrap_or("");
+                let body_lower = format!("{subject} {trailers}").to_ascii_lowercase();
+                let sha_lower = sha.to_ascii_lowercase();
+                let ignored = ignore_revs.iter().any(|ig| sha_lower.starts_with(ig.as_str()))
+                    || author_globs.is_match(author.to_ascii_lowercase())
+                    || ignore_markers
+                        .iter()
+                        .any(|m| !m.is_empty() && body_lower.contains(m.as_str()));
+                cur = Some((sha, ts, is_bug_fix_subject(subject), !ignored));
             }
-            continue;
+        } else if !line.trim().is_empty() && cur.is_some() && cur_path.is_none() {
+            cur_path = Some(line.trim().to_string());
         }
+    }
+    flush_rev(&mut cur, &mut cur_path, &mut revs);
 
-        if cur_skip {
-            continue;
+    // Keep commits inside window plus 1 pre-window baseline revision (so first in-window commit
+    // is diffed against pre-window state instead of treating every function as newly introduced).
+    let mut selected: Vec<Rev> = Vec::new();
+    for r in revs {
+        if r.ts >= cutoff_ts {
+            selected.push(r);
+        } else {
+            selected.push(r);
+            break;
         }
+    }
+    if selected.is_empty() {
+        return fvs;
+    }
+    selected.reverse(); // chronological: oldest -> newest
 
-        if let Some(path) = line.strip_prefix("+++ b/") {
-            if targets.contains_key(path) {
-                cur_file = Some(path.to_string());
-            } else {
-                cur_file = None;
-            }
+    let mut prev_hashes: Option<HashMap<(String, usize), u64>> = None;
+    let mut stats: HashMap<(String, usize), (u32, f64, u32)> = HashMap::new();
+
+    for r in selected {
+        let Ok(Some(src)) = read_file_at_ref(repo_root, &r.sha, &r.path_at_commit) else {
             continue;
-        }
+        };
+        let fc = analyze::analyze_source(&r.path_at_commit, &src);
+        let cur_hashes = hash_functions_by_key(&src, &fc.functions);
 
-        if line.starts_with("@@ ")
-            && let Some(file_path) = cur_file.as_ref()
-            && let Some((hunk_start, hunk_end)) = parse_hunk_new_range(&line)
-            && let Some(fn_list) = result.get_mut(file_path)
-        {
-            for (idx, fv) in fn_list.iter_mut().enumerate() {
-                // Interval intersection: [hunk_start, hunk_end] overlaps [start_line, end_line]
-                if hunk_start <= fv.end_line
-                    && hunk_end >= fv.start_line
-                    && touched_in_commit.insert((file_path.clone(), idx))
-                {
-                    fv.commits += 1;
-                    fv.velocity += cur_weight;
-                    if cur_is_fix {
-                        fv.bug_fix_commits += 1;
+        if r.ts >= cutoff_ts && r.eligible {
+            let age_days = ((now_ts - r.ts).max(0) as f64) / 86_400.0;
+            let weight = 0.5_f64.powf(age_days / half_life_days);
+
+            for (key, hash) in &cur_hashes {
+                let changed = match &prev_hashes {
+                    None => true,
+                    Some(prev) => prev.get(key) != Some(hash),
+                };
+                if changed {
+                    let e = stats.entry(key.clone()).or_insert((0, 0.0, 0));
+                    e.0 += 1;
+                    e.1 += weight;
+                    if r.is_fix {
+                        e.2 += 1;
                     }
                 }
             }
         }
+        prev_hashes = Some(cur_hashes);
     }
 
-    let _ = child.wait();
-
-    for fvs in result.values_mut() {
-        for fv in fvs {
-            if fv.commits > 0 {
-                fv.bug_fix_ratio = fv.bug_fix_commits as f64 / fv.commits as f64;
+    let mut occ_counts: HashMap<&str, usize> = HashMap::new();
+    for fv in &mut fvs {
+        let idx = {
+            let c = occ_counts.entry(fv.name.as_str()).or_insert(0);
+            let cur_i = *c;
+            *c += 1;
+            cur_i
+        };
+        if let Some((commits, vel, fix_commits)) = stats.get(&(fv.name.clone(), idx)) {
+            fv.commits = *commits;
+            fv.velocity = *vel;
+            fv.bug_fix_commits = *fix_commits;
+            if *commits > 0 {
+                fv.bug_fix_ratio = *fix_commits as f64 / *commits as f64;
             }
         }
     }
+    fvs
+}
 
-    Ok(result)
+fn hash_functions_by_key(src: &str, fns: &[FunctionMetrics]) -> HashMap<(String, usize), u64> {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut occ: HashMap<&str, usize> = HashMap::new();
+    let mut map = HashMap::with_capacity(fns.len());
+    for f in fns {
+        let idx = {
+            let c = occ.entry(f.name.as_str()).or_insert(0);
+            let cur_i = *c;
+            *c += 1;
+            cur_i
+        };
+        let start = f.start_line.saturating_sub(1).min(lines.len());
+        let end = f.end_line.min(lines.len());
+        let mut hasher = DefaultHasher::new();
+        for l in &lines[start..end] {
+            l.trim().hash(&mut hasher);
+        }
+        map.insert((f.name.clone(), idx), hasher.finish());
+    }
+    map
 }
 
 /// Parse `@@ -12,4 +25,7 @@` -> `Some((25, 31))`
 /// Parse `@@ -12,4 +25,0 @@` -> `Some((25, 25))`
 /// Parse `@@ -12 +25 @@` -> `Some((25, 25))`
+#[cfg(test)]
 pub fn parse_hunk_new_range(header: &str) -> Option<(usize, usize)> {
     let plus_idx = header.find('+')?;
     let after_plus = &header[plus_idx + 1..];
@@ -776,7 +881,10 @@ pub fn sample_file_history(
     }
     flush(&mut cur, &mut cur_path, &mut in_window, &mut baseline_before);
 
-    if let Some(base) = baseline_before {
+    if let Some(mut base) = baseline_before {
+        // Clamp pre-window baseline timestamp to the window start so years-old baselines
+        // represent the file's state entering the observation window instead of diluting slope.
+        base.ts = cutoff_ts;
         in_window.push(base);
     }
     if in_window.is_empty() {
@@ -785,43 +893,32 @@ pub fn sample_file_history(
 
     // Reverse to chronological order (oldest -> newest)
     in_window.reverse();
-    if in_window.len() <= max_k {
-        return in_window;
-    }
+    let t_start = in_window[0].ts;
+    let t_end = now_ts.max(in_window[in_window.len() - 1].ts);
+    let span = t_end - t_start;
 
-    // Pick `max_k` evenly-spaced commits by index/time, always including oldest and newest
-    let mut sampled: Vec<HistoricalFileCommit> = Vec::with_capacity(max_k);
-    let last_idx = in_window.len() - 1;
-    let t_start = in_window[0].ts as f64;
-    let t_end = in_window[last_idx].ts as f64;
-    let mut seen = HashSet::new();
-
-    for slot in 0..max_k {
-        let idx = if slot == 0 {
-            0
-        } else if slot == max_k - 1 {
-            last_idx
-        } else if (t_end - t_start).abs() > 1.0 {
-            let target_t = t_start + (t_end - t_start) * (slot as f64 / (max_k - 1) as f64);
-            // Find closest commit to target_t
-            in_window
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| {
-                    (a.ts as f64 - target_t)
-                        .abs()
-                        .total_cmp(&(b.ts as f64 - target_t).abs())
-                })
-                .map(|(i, _)| i)
-                .unwrap_or(slot * last_idx / (max_k - 1))
-        } else {
-            slot * last_idx / (max_k - 1)
-        };
-        if seen.insert(in_window[idx].sha.clone()) {
-            sampled.push(in_window[idx].clone());
+    // Sample fixed calendar boundaries across [t_start, now_ts], carrying forward the latest
+    // known commit at each boundary so bursts don't distort slope and inactivity ages out.
+    if span < 86_400 {
+        // Less than 1 day of observed span: return oldest & newest commit as-is
+        if in_window.len() <= max_k {
+            return in_window;
         }
+        return vec![in_window[0].clone(), in_window[in_window.len() - 1].clone()];
     }
-    sampled.sort_by_key(|c| c.ts);
+
+    let mut sampled: Vec<HistoricalFileCommit> = Vec::with_capacity(max_k);
+    for slot in 0..max_k {
+        let boundary_ts = t_start + ((span as f64) * (slot as f64 / (max_k - 1) as f64)).round() as i64;
+        // Latest commit at or before boundary_ts
+        let latest = in_window
+            .iter()
+            .rfind(|c| c.ts <= boundary_ts)
+            .unwrap_or(&in_window[0]);
+        let mut snap = latest.clone();
+        snap.ts = boundary_ts;
+        sampled.push(snap);
+    }
     sampled
 }
 
@@ -846,7 +943,7 @@ pub fn temporal_coupling_split(
                     if scopes_match(target, f) {
                         *test_counts.entry(f.as_str()).or_default() += 1;
                     }
-                } else {
+                } else if is_likely_source_file(f) {
                     *prod_counts.entry(f.as_str()).or_default() += 1;
                 }
             }
@@ -879,7 +976,9 @@ pub fn temporal_coupling_split(
     (build(prod_counts, 2), build(test_counts, 1))
 }
 
-/// For a test artifact, return `(total_distinct_prod_files_co_changed, top_coupled_prod_files)`.
+/// For a test artifact, return `(effective_prod_fan_in, top_coupled_prod_files)`.
+/// Broad commits are discounted via fractional attribution `1 / |P_c|` so a single
+/// 30-file feature commit does not falsely inflate test fan-in.
 pub fn coupled_prod_for_test(
     test_path: &str,
     commit_files: &[Vec<String>],
@@ -888,17 +987,28 @@ pub fn coupled_prod_for_test(
 ) -> (usize, Vec<CoupledFile>) {
     let mut test_commits = 0u32;
     let mut prod_counts: HashMap<&str, u32> = HashMap::new();
+    let mut prod_fractional: HashMap<&str, f64> = HashMap::new();
 
     for files in commit_files {
         if files.iter().any(|f| f == test_path) {
             test_commits += 1;
-            for f in files {
-                if f == test_path || classifier.is_test_artifact(f) || !is_likely_source_file(f) {
-                    continue;
-                }
-                if scopes_match(f, test_path) {
-                    *prod_counts.entry(f.as_str()).or_default() += 1;
-                }
+            let eligible_prods: Vec<&str> = files
+                .iter()
+                .filter(|f| {
+                    f.as_str() != test_path
+                        && !classifier.is_test_artifact(f)
+                        && is_likely_source_file(f)
+                        && scopes_match(f, test_path)
+                })
+                .map(String::as_str)
+                .collect();
+            if eligible_prods.is_empty() {
+                continue;
+            }
+            let frac = 1.0 / (eligible_prods.len() as f64);
+            for p in eligible_prods {
+                *prod_counts.entry(p).or_default() += 1;
+                *prod_fractional.entry(p).or_default() += frac;
             }
         }
     }
@@ -906,7 +1016,8 @@ pub fn coupled_prod_for_test(
     if test_commits == 0 {
         return (0, Vec::new());
     }
-    let total_distinct = prod_counts.len();
+    // Count prod files with meaningful fractional coupling (>= 0.25) to discount broad commits
+    let effective_fan_in = prod_fractional.values().filter(|&&w| w >= 0.25).count();
     let mut coupled: Vec<CoupledFile> = prod_counts
         .into_iter()
         .map(|(path, shared)| CoupledFile {
@@ -921,7 +1032,7 @@ pub fn coupled_prod_for_test(
             .then_with(|| b.coupling_ratio.total_cmp(&a.coupling_ratio))
     });
     coupled.truncate(top_n);
-    (total_distinct, coupled)
+    (effective_fan_in, coupled)
 }
 
 #[cfg(test)]

@@ -19,8 +19,8 @@ const FILE_COG_FLOOR: f64 = 40.0;
 const FN_COG_FLOOR: f64 = 15.0;
 const VELOCITY_FLOOR: f64 = 8.0;
 const COMPLEXITY_VEL_FLOOR: f64 = 10.0;
+const SCORE_HALF_SATURATION: f64 = 0.22;
 const ALPHA_BUG_FIX: f64 = 0.15;
-const BETA_COMPLEXITY_VEL: f64 = 0.25;
 const GAMMA_COVERAGE: f64 = 0.20;
 
 pub fn percentile(values: &[f64], p: f64) -> f64 {
@@ -33,11 +33,24 @@ pub fn percentile(values: &[f64], p: f64) -> f64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
-pub fn log_norm(value: f64, cap: f64) -> f64 {
-    if value <= 0.0 || cap <= 0.0 {
+/// Smooth, strictly monotonic asymptotic normalization in `[0, 1)`:
+/// `L(x; k) = ln(1 + x) / (ln(1 + x) + ln(1 + k))`
+/// Maps `0 -> 0`, `k -> 0.5`, and preserves ranking for arbitrarily large outliers without saturation.
+pub fn log_norm(value: f64, scale: f64) -> f64 {
+    if value <= 0.0 || scale <= 0.0 {
         return 0.0;
     }
-    ((1.0 + value).ln() / (1.0 + cap).ln()).clamp(0.0, 1.0)
+    let lx = (1.0 + value).ln();
+    let lk = (1.0 + scale).ln();
+    (lx / (lx + lk)).clamp(0.0, 1.0)
+}
+
+fn risk_to_display_score(risk: f64) -> f64 {
+    if risk <= 0.0 {
+        return 0.0;
+    }
+    let s = 100.0 * (risk / (risk + SCORE_HALF_SATURATION));
+    (s * 10.0).round() / 10.0
 }
 
 fn coverage_multiplier(coverage: Option<&CoverageInfo>) -> f64 {
@@ -99,12 +112,11 @@ pub fn score_repo(
                     missed_branches: c.missed_branches,
                 });
 
-            let raw_score = 100.0 * (complexity_norm * velocity_norm).sqrt();
-            let score = (raw_score
+            let raw_risk = (complexity_norm * velocity_norm).sqrt();
+            let adjusted_risk = raw_risk
                 * (1.0 + ALPHA_BUG_FIX * bug_fix_ratio)
-                * coverage_multiplier(coverage.as_ref()))
-            .clamp(0.0, 100.0);
-            let score_rounded = (score * 10.0).round() / 10.0;
+                * coverage_multiplier(coverage.as_ref());
+            let score_rounded = risk_to_display_score(adjusted_risk);
 
             let quadrant = classify_quadrant(
                 score_rounded,
@@ -152,11 +164,7 @@ pub fn score_repo(
                 complexity_velocity: 0.0,
                 complexity_velocity_norm: 0.0,
                 complexity_drift_per_commit: 0.0,
-                trajectory: if quadrant.is_critical() || quadrant == Quadrant::HeatingUp {
-                    Trajectory::Chronic
-                } else {
-                    Trajectory::Steady
-                },
+                trajectory: Trajectory::Steady,
                 complexity_series: Vec::new(),
                 functions: Vec::new(),
                 coupled_files: Vec::new(),
@@ -174,7 +182,8 @@ pub fn score_repo(
     hotspots
 }
 
-/// Compute recency-weighted Complexity Velocity `v_C(f)` (cognitive points per 30 days).
+/// Compute exposure-aware recency-weighted linear slope `v_C(f)` (cognitive points per 30 days).
+/// Requires at least 24 hours of observed history so same-day bursts do not extrapolate wildly.
 pub fn compute_complexity_velocity(
     series: &[ComplexityPoint],
     half_life_days: f64,
@@ -188,36 +197,64 @@ pub fn compute_complexity_velocity(
     let delta = c_end - c_start;
     let delta_pct = if c_start > 0 {
         Some(((delta as f64 / c_start as f64) * 1000.0).round() / 10.0)
-    } else if delta > 0 {
-        Some(100.0)
     } else {
         None
     };
 
-    let month_secs = 30.0 * 86_400.0;
-    let min_dt_months = 1.0 / 30.0;
-    let hl = half_life_days.max(1.0);
-    let (mut num, mut den) = (0.0_f64, 0.0_f64);
-
-    for pair in series.windows(2) {
-        let dc = pair[1].cognitive as f64 - pair[0].cognitive as f64;
-        let dt_months = ((pair[1].ts - pair[0].ts).max(0) as f64 / month_secs).max(min_dt_months);
-        let mid_ts = (pair[1].ts + pair[0].ts) as f64 / 2.0;
-        let age_days = ((now_ts as f64 - mid_ts).max(0.0)) / 86_400.0;
-        let w = 0.5_f64.powf(age_days / hl);
-        num += w * dc;
-        den += w * dt_months;
+    let span_days = ((series[series.len() - 1].ts - series[0].ts).max(0) as f64) / 86_400.0;
+    if span_days < 1.0 {
+        return (delta, delta_pct, 0.0);
     }
 
-    let v_c = if den > 0.0 { num / den } else { 0.0 };
-    (delta, delta_pct, (v_c * 100.0).round() / 100.0)
+    let hl = half_life_days.max(1.0);
+    let t0 = series[0].ts as f64;
+    let mut sum_w = 0.0_f64;
+    let mut sum_wt = 0.0_f64;
+    let mut sum_wc = 0.0_f64;
+
+    let points: Vec<(f64, f64, f64)> = series
+        .iter()
+        .map(|p| {
+            let t_days = (p.ts as f64 - t0) / 86_400.0;
+            let age_days = ((now_ts - p.ts).max(0) as f64) / 86_400.0;
+            let w = 0.5_f64.powf(age_days / hl);
+            let c = p.cognitive as f64;
+            sum_w += w;
+            sum_wt += w * t_days;
+            sum_wc += w * c;
+            (w, t_days, c)
+        })
+        .collect();
+
+    if sum_w <= 0.0 {
+        return (delta, delta_pct, 0.0);
+    }
+    let mean_t = sum_wt / sum_w;
+    let mean_c = sum_wc / sum_w;
+    let mut cov_tc = 0.0_f64;
+    let mut var_t = 0.0_f64;
+    for (w, t, c) in points {
+        let dt = t - mean_t;
+        cov_tc += w * dt * (c - mean_c);
+        var_t += w * dt * dt;
+    }
+
+    let slope_per_30d = if var_t > 1e-6 {
+        (cov_tc / var_t) * 30.0
+    } else {
+        0.0
+    };
+    (delta, delta_pct, (slope_per_30d * 100.0).round() / 100.0)
 }
 
+/// Attach complexity trajectory diagnostics (`delta`, `v_C`, `trajectory`, `series`) without
+/// mutating base hotspot scores — keeping scores 100% deterministic across `scan`, `explain`,
+/// `check`, and `--top` display limits.
 pub fn apply_complexity_velocity(
     hotspots: &mut [FileHotspot],
     series_map: &HashMap<String, Vec<ComplexityPoint>>,
     cfg: &Config,
-    coverage_loaded: bool,
+    _coverage_loaded: bool,
     half_life_days: f64,
     now_ts: i64,
 ) {
@@ -237,8 +274,7 @@ pub fn apply_complexity_velocity(
         }
     }
 
-    let v_cap = percentile(&abs_vc_vals, 0.95).max(COMPLEXITY_VEL_FLOOR);
-    let denom = (1.0 + v_cap).ln();
+    let v_scale = percentile(&abs_vc_vals, 0.95).max(COMPLEXITY_VEL_FLOOR);
 
     for h in hotspots.iter_mut() {
         if h.complexity_series.len() >= 2 {
@@ -246,29 +282,9 @@ pub fn apply_complexity_velocity(
             let v_norm = if v_c == 0.0 {
                 0.0
             } else {
-                (v_c.signum() * (1.0 + v_c.abs()).ln() / denom).clamp(-1.0, 1.0)
+                v_c.signum() * log_norm(v_c.abs(), v_scale)
             };
             h.complexity_velocity_norm = (v_norm * 1000.0).round() / 1000.0;
-
-            let raw_score = 100.0 * (h.complexity_norm * h.velocity_norm).sqrt();
-            let traj_mult = (1.0 + BETA_COMPLEXITY_VEL * v_norm).clamp(0.5, 1.5);
-            let unified = (raw_score
-                * (1.0 + ALPHA_BUG_FIX * h.bug_fix_ratio)
-                * traj_mult
-                * coverage_multiplier(h.coverage.as_ref()))
-            .clamp(0.0, 100.0);
-            h.score = (unified * 10.0).round() / 10.0;
-
-            h.quadrant = classify_quadrant(
-                h.score,
-                h.complexity_norm,
-                h.velocity_norm,
-                h.coverage.as_ref().map(|c| c.percent),
-                coverage_loaded,
-                cfg.coverage.min_safe_pct,
-                cfg.policy.hotspot_threshold,
-                cfg.policy.warning_threshold,
-            );
             h.trajectory = classify_trajectory(
                 h.complexity_delta,
                 h.complexity_delta_pct,
@@ -280,13 +296,6 @@ pub fn apply_complexity_velocity(
             );
         }
     }
-
-    hotspots.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
-            .then_with(|| b.cognitive.cmp(&a.cognitive))
-            .then_with(|| a.path.cmp(&b.path))
-    });
 }
 
 pub fn summarize(
@@ -421,28 +430,15 @@ pub fn score_test_hotspots(
         let vel_norm = log_norm(fv.velocity, vel_cap);
         let complexity_factor = log_norm(cognitive as f64, 40.0);
         let fan_in_factor = log_norm(coupled_prod_count as f64, 10.0);
-        let fix_critical_bonus =
-            if matched.gravity == TestGravity::Critical && fv.bug_fix_commits > 0 {
-                0.35
-            } else if matched.gravity == TestGravity::High
-                && fv.bug_fix_commits > 0
-                && rewrite_ratio >= 0.25
-            {
-                0.20
-            } else {
-                0.0
-            };
 
+        // Keep gravity as ordinal review priority rather than inflating the evidence score.
         let intensity = (0.40 * rewrite_ratio
             + 0.30 * solo_ratio
             + 0.20 * complexity_factor
-            + 0.10 * fan_in_factor
-            + fix_critical_bonus)
+            + 0.10 * fan_in_factor)
             .clamp(0.0, 1.0);
 
-        let score = (100.0 * (vel_norm * intensity).sqrt() * matched.gravity.weight())
-            .clamp(0.0, 100.0);
-        let score_rounded = (score * 10.0).round() / 10.0;
+        let score_rounded = risk_to_display_score((vel_norm * intensity).sqrt());
 
         let verdict = build_test_verdict(
             &matched.group,
@@ -479,9 +475,11 @@ pub fn score_test_hotspots(
         });
     }
 
+    // Order by ordinal gravity priority for critical/high groups with activity, then evidence score.
     out.sort_by(|a, b| {
         b.score
             .total_cmp(&a.score)
+            .then_with(|| b.gravity.weight().total_cmp(&a.gravity.weight()))
             .then_with(|| b.commits.cmp(&a.commits))
             .then_with(|| a.path.cmp(&b.path))
     });
@@ -501,25 +499,25 @@ fn build_test_verdict(
     max_nesting: u32,
 ) -> String {
     let mut signals = Vec::new();
-    if gravity == TestGravity::Critical && fix_commits > 0 {
+    if gravity.is_high_stakes() && fix_commits > 0 {
         signals.push(format!("edited in {fix_commits} fix commit(s)"));
     }
     if rewrite_ratio >= 0.30 {
-        signals.push(format!("{:.0}% rewritten/deleted", rewrite_ratio * 100.0));
+        signals.push(format!("{:.0}% deletion share", rewrite_ratio * 100.0));
     }
     if solo_commits >= 2 {
         signals.push(format!("{solo_commits}/{commits} solo test-only edits"));
     } else if solo_commits == 1 && commits <= 3 {
         signals.push("edited without prod changes".into());
     }
-    if coupled_prod_count >= 5 {
-        signals.push(format!("coupled to {coupled_prod_count} prod files"));
+    if coupled_prod_count >= 4 {
+        signals.push(format!("co-changed across ~{coupled_prod_count} prod files"));
     }
     if max_nesting >= 3 {
         signals.push(format!("branching test logic (d={max_nesting})"));
     }
     if signals.is_empty() {
-        format!("[{group}] Mostly additive growth ({commits} commits). {why}")
+        format!("[{group}] Mostly additive edits ({commits} commits). {why}")
     } else {
         format!("[{group}] {} — {why}", signals.join(", "))
     }
@@ -534,15 +532,19 @@ pub fn classify_trajectory(
     quadrant: Quadrant,
     hotspot_threshold: f64,
 ) -> Trajectory {
-    if delta >= 5 && v_c_norm >= 0.25 {
+    // Strictly monotonic growth classification:
+    // - Positive trend on a high-complexity/critical file -> BoilingOver
+    // - Positive trend on a moderate/smaller file -> EarlyWarning
+    // - Negative trend -> CoolingDown
+    if delta >= 5 && v_c_norm >= 0.20 {
         if score >= hotspot_threshold || cognitive >= 45 {
             Trajectory::BoilingOver
-        } else if delta_pct.unwrap_or(0.0) >= 50.0 || delta >= 10 {
+        } else if delta >= 8 || delta_pct.unwrap_or(0.0) >= 40.0 {
             Trajectory::EarlyWarning
         } else {
-            Trajectory::BoilingOver
+            Trajectory::Steady
         }
-    } else if delta <= -5 && v_c_norm <= -0.20 {
+    } else if delta <= -5 && v_c_norm <= -0.15 {
         Trajectory::CoolingDown
     } else if quadrant.is_critical() || quadrant == Quadrant::HeatingUp {
         Trajectory::Chronic
@@ -562,6 +564,11 @@ pub fn classify_quadrant(
     hotspot_threshold: f64,
     warning_threshold: f64,
 ) -> Quadrant {
+    // Check StableComplex before HeatingUp so high-complexity / near-zero-velocity files
+    // are not misclassified as HeatingUp.
+    if complexity_norm >= 0.45 && velocity_norm < 0.18 {
+        return Quadrant::StableComplex;
+    }
     if score >= hotspot_threshold {
         if !coverage_loaded {
             Quadrant::HotPotato
@@ -573,8 +580,6 @@ pub fn classify_quadrant(
         }
     } else if score >= warning_threshold {
         Quadrant::HeatingUp
-    } else if complexity_norm >= 0.65 && velocity_norm < 0.25 {
-        Quadrant::StableComplex
     } else {
         Quadrant::Healthy
     }
@@ -594,8 +599,8 @@ pub fn attach_function_hotspots(
             let velocity = fv.map(|v| v.velocity).unwrap_or(0.0);
             let bug_fix_ratio = fv.map(|v| v.bug_fix_ratio).unwrap_or(0.0);
 
-            let raw = 100.0 * (log_norm(fm.cognitive as f64, FN_COG_FLOOR) * log_norm(velocity, 5.0)).sqrt();
-            let score = ((raw * (1.0 + ALPHA_BUG_FIX * bug_fix_ratio)).min(100.0) * 10.0).round() / 10.0;
+            let raw_risk = (log_norm(fm.cognitive as f64, FN_COG_FLOOR) * log_norm(velocity, 5.0)).sqrt();
+            let score = risk_to_display_score(raw_risk * (1.0 + ALPHA_BUG_FIX * bug_fix_ratio));
 
             FunctionHotspot {
                 name: fm.name.clone(),
@@ -640,9 +645,21 @@ pub fn evaluate_pr_check(
     let hotspot_map: HashMap<&str, &FileHotspot> =
         all_hotspots.iter().map(|h| (h.path.as_str(), h)).collect();
 
-    let pr_touched_tests = diff_entries
-        .iter()
-        .any(|e| e.status != DiffStatus::Deleted && classifier.is_test_artifact(&e.path));
+    let pr_touched_tests = diff_entries.iter().any(|e| {
+        if e.status == DiffStatus::Deleted {
+            return false;
+        }
+        if classifier.is_test_artifact(&e.path) {
+            return true;
+        }
+        // Recognize inline Rust unit tests (`#[cfg(test)]`) inside modified `.rs` files
+        if e.path.ends_with(".rs")
+            && let Ok(src) = fs::read_to_string(repo_root.join(&e.path))
+        {
+            return src.contains("#[cfg(test)]");
+        }
+        false
+    });
 
     let mut high_gravity_tests_touched = Vec::new();
     for entry in diff_entries {
@@ -834,8 +851,9 @@ mod tests {
     #[test]
     fn test_log_norm_bounds() {
         assert_eq!(log_norm(0.0, 40.0), 0.0);
-        assert!((log_norm(40.0, 40.0) - 1.0).abs() < 1e-9);
-        assert_eq!(log_norm(500.0, 40.0), 1.0);
+        assert!((log_norm(40.0, 40.0) - 0.5).abs() < 1e-9);
+        assert!(log_norm(500.0, 40.0) > 0.5 && log_norm(500.0, 40.0) < 1.0);
+        assert!(log_norm(5000.0, 40.0) > log_norm(500.0, 40.0));
     }
 
     #[test]

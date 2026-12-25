@@ -185,6 +185,7 @@ struct CompiledTestGroup {
     name: String,
     gravity: TestGravity,
     why: String,
+    require_test_file: bool,
     globs: GlobSet,
 }
 
@@ -195,30 +196,40 @@ pub struct TestClassifier {
 
 impl TestClassifier {
     pub fn from_config(cfg: &TestsConfig) -> Result<Self> {
-        let mut all_groups = cfg.groups.clone();
+        let mut specs: Vec<(TestGroupConfig, bool)> = cfg
+            .groups
+            .iter()
+            .cloned()
+            .map(|g| (g, false)) // user-declared groups may match explicit golden/fixture paths directly
+            .collect();
         if cfg.use_defaults {
-            all_groups.extend(default_test_groups());
+            for g in default_test_groups() {
+                // Built-in non-golden groups require `is_test_file` so prod files like
+                // `src/domain/payment.ts` are never misclassified as tests.
+                let require_test_file = g.name != "golden";
+                specs.push((g, require_test_file));
+            }
         }
-        let mut compiled = Vec::with_capacity(all_groups.len());
-        for g in all_groups {
+        let mut compiled = Vec::with_capacity(specs.len());
+        for (g, require_test_file) in specs {
             let mut b = GlobSetBuilder::new();
             for p in &g.paths {
                 b.add(Glob::new(p)?);
             }
             let why = g.why.unwrap_or_else(|| match g.gravity {
                 TestGravity::Critical => {
-                    "High-stakes baseline — frequent rewrites risk silently masking regressions."
+                    "High-stakes baseline — review diff to confirm intentional spec change."
                         .into()
                 }
                 TestGravity::High => {
-                    "High-gravity spec — verify requirement changed rather than weakening assertions."
+                    "High-gravity spec — confirm requirement changed before altering assertions."
                         .into()
                 }
                 TestGravity::Medium => {
-                    "Watch for solo test edits (flakiness) and complex branching test logic.".into()
+                    "Watch for frequent solo edits (flakiness) and high test complexity.".into()
                 }
                 TestGravity::Low => {
-                    "High rewrites or wide prod fan-in indicate brittle mocks coupled to internals."
+                    "Frequent deletions or wide prod fan-in can indicate coupling to internals."
                         .into()
                 }
             });
@@ -226,20 +237,25 @@ impl TestClassifier {
                 name: g.name,
                 gravity: g.gravity,
                 why,
+                require_test_file,
                 globs: b.build()?,
             });
         }
         Ok(Self {
             groups: compiled,
             default_unit_why:
-                "High rewrites or wide prod fan-in indicate brittle mocks coupled to internals."
+                "Frequent deletions or wide prod fan-in can indicate coupling to internals."
                     .into(),
         })
     }
 
     /// Classify a file path if it belongs to a configured test/golden group or matches `is_test_file`.
     pub fn classify(&self, rel_path: &str) -> Option<TestMatch> {
+        let test_file = is_test_file(rel_path);
         for g in &self.groups {
+            if g.require_test_file && !test_file {
+                continue;
+            }
             if g.globs.is_match(rel_path) {
                 return Some(TestMatch {
                     group: g.name.clone(),
@@ -248,7 +264,7 @@ impl TestClassifier {
                 });
             }
         }
-        if is_test_file(rel_path) {
+        if test_file {
             return Some(TestMatch {
                 group: "unit".into(),
                 gravity: TestGravity::Low,
@@ -442,11 +458,15 @@ pub fn companion_stem(rel_path: &str) -> String {
 pub fn scopes_match(prod_path: &str, test_path: &str) -> bool {
     let ps = package_scope(prod_path);
     let ts = package_scope(test_path);
-    if ps.is_empty() || ts.is_empty() || ps == ts {
+    // Strict package alignment: both root-level (`""`) or identical sub-package.
+    if ps == ts {
         return true;
     }
+    // Only allow cross-scope match for non-generic companion stems (ignore `index`/`mod`/`main`/`lib`)
     let p_stem = companion_stem(prod_path);
-    !p_stem.is_empty() && p_stem == companion_stem(test_path)
+    !p_stem.is_empty()
+        && !matches!(p_stem.as_str(), "index" | "mod" | "main" | "lib" | "init" | "__init__")
+        && p_stem == companion_stem(test_path)
 }
 
 pub fn parse_duration_days(input: &str) -> Result<u64> {
@@ -590,6 +610,9 @@ tests:
         assert_eq!(unit.gravity, TestGravity::Low);
 
         assert!(c.classify("src/billing.go").is_none());
+        // Production files under `domain/` or `*_helper.*` must NOT be misclassified as tests!
+        assert!(c.classify("src/domain/payment.ts").is_none());
+        assert!(c.classify("src/utils/date_helper.py").is_none());
     }
 
     #[test]

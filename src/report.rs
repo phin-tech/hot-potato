@@ -164,11 +164,11 @@ pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
         .take(8)
         .collect();
     if !flagged_tests.is_empty() {
-        let _ = writeln!(out, "\n🧪 Test Slop & Gravity Watch (top {}):", flagged_tests.len());
+        let _ = writeln!(out, "\n🧪 Test Change & Gravity Watch (top {}):", flagged_tests.len());
         let _ = writeln!(
             out,
             "{:<15} {:>5}  {:>4}  {:>4}  {:>5}  {:>4}  FILE",
-            "GROUP", "SCORE", "CMTS", "RW%", "SOLO", "FAN"
+            "GROUP", "SCORE", "CMTS", "DEL%", "SOLO", "FAN"
         );
         let _ = writeln!(out, "{}", "-".repeat(88));
         for t in flagged_tests {
@@ -292,10 +292,10 @@ pub fn render_scan_markdown(scan: &ScanResult, top: usize) -> String {
         .take(10)
         .collect();
     if !flagged_tests.is_empty() {
-        let _ = writeln!(out, "\n### 🧪 Test Slop & Gravity Watch\n");
+        let _ = writeln!(out, "\n### 🧪 Test Change & Gravity Watch\n");
         let _ = writeln!(
             out,
-            "| Group | Score | File | Commits | Rewrite% | Solo | Prod Fan-In | Why |"
+            "| Group | Score | File | Commits | Deletion% | Solo | Prod Fan-In | Signal & Why |"
         );
         let _ = writeln!(out, "| :--- | ---: | :--- | ---: | ---: | ---: | ---: | :--- |");
         for t in flagged_tests {
@@ -667,10 +667,10 @@ pub fn why_refactor(h: &FileHotspot) -> String {
         Quadrant::CoveredHotPotato => {
             let target = top_fn
                 .as_deref()
-                .map(|t| format!(" Safe to decompose {t} now while tests catch regressions."))
-                .unwrap_or_else(|| " Safe to refactor now while tests catch regressions.".into());
+                .map(|t| format!(" Consider decomposing {t} after confirming test assertions cover its branches."))
+                .unwrap_or_else(|| " Confirm test assertions exercise the hot paths before refactoring.".into());
             format!(
-                "Best refactoring ROI right now: changed {}× {}, cognitive {} (d={}), and backed by {}.{}",
+                "High priority with test coverage: changed {}× {}, cognitive {} (d={}), with {}.{}",
                 h.commits, trend, h.cognitive, h.max_nesting, cov_str, target
             )
         }

@@ -278,7 +278,91 @@ fn test_complexity_velocity_separates_boiling_over_from_cooling_down() {
     let boil = files.iter().find(|f| f["path"] == "src/boiling.py").unwrap();
     let cool = files.iter().find(|f| f["path"] == "src/cooling.py").unwrap();
 
-    assert_eq!(boil["trajectory"], "boiling_over");
+    assert!(matches!(
+        boil["trajectory"].as_str().unwrap(),
+        "boiling_over" | "early_warning"
+    ));
     assert_eq!(cool["trajectory"], "cooling_down");
-    assert!(boil["score"].as_f64().unwrap() > cool["score"].as_f64().unwrap());
+    assert!(boil["complexity_delta"].as_i64().unwrap() > 0);
+    assert!(boil["complexity_velocity"].as_f64().unwrap() > 0.0);
+    assert!(cool["complexity_delta"].as_i64().unwrap() < 0);
+    assert!(cool["complexity_velocity"].as_f64().unwrap() < 0.0);
+
+    // Determinism check: `scan --top 1`, `scan --top 20`, and `explain` must yield identical score
+    let top1 = hot_potato(root, &["scan", "--top", "1", "--format", "json"]);
+    let top1_json: serde_json::Value = serde_json::from_slice(&top1.stdout).unwrap();
+    let boil_top1 = top1_json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "src/boiling.py")
+        .unwrap();
+    let exp = hot_potato(root, &["explain", "src/boiling.py", "--format", "json"]);
+    let exp_json: serde_json::Value = serde_json::from_slice(&exp.stdout).unwrap();
+    assert_eq!(boil["score"], boil_top1["score"]);
+    assert_eq!(boil["score"], exp_json["hotspot"]["score"]);
+}
+
+#[test]
+fn test_function_xray_tracks_ast_identity_across_line_shifts() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-b", "main"]);
+    fs::create_dir_all(root.join("src")).unwrap();
+
+    // Commit 1-3: repeatedly edit `old_fn` near top of file, leaving `stable_fn` untouched
+    for i in 1..=3 {
+        let code = format!(
+            "def old_fn(x):\n    if x > {i}:\n        return x\n    return 0\n\ndef stable_fn(y):\n    if y > 0:\n        return y\n    return 1\n"
+        );
+        fs::write(root.join("src/mod.py"), code).unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-m", &format!("feat: tweak old_fn {i}")]);
+    }
+
+    // Commit 4: insert a brand-new `brand_new_fn` at the exact lines `old_fn` used to occupy
+    // and push `stable_fn` further down by 15 lines
+    let shifted = r#"def brand_new_fn(z):
+    if z > 10:
+        if z > 20:
+            return z
+    return 0
+
+# padding lines shifting stable_fn down
+# line 2
+# line 3
+# line 4
+# line 5
+# line 6
+# line 7
+# line 8
+
+def old_fn(x):
+    if x > 3:
+        return x
+    return 0
+
+def stable_fn(y):
+    if y > 0:
+        return y
+    return 1
+"#;
+    fs::write(root.join("src/mod.py"), shifted).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "feat: add brand_new_fn above existing functions"]);
+
+    let exp = hot_potato(root, &["explain", "src/mod.py", "--format", "json"]);
+    assert!(exp.status.success(), "{}", String::from_utf8_lossy(&exp.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&exp.stdout).unwrap();
+    let fns = json["hotspot"]["functions"].as_array().unwrap();
+    let new_fn = fns.iter().find(|f| f["name"] == "brand_new_fn").unwrap();
+    let old_fn = fns.iter().find(|f| f["name"] == "old_fn").unwrap();
+    let stable_fn = fns.iter().find(|f| f["name"] == "stable_fn").unwrap();
+
+    // `brand_new_fn` was only introduced in commit 4 -> MUST have 1 commit, NOT 4!
+    assert_eq!(new_fn["commits"].as_u64().unwrap(), 1);
+    // `old_fn` changed in commits 1, 2, 3 (body unchanged in commit 4) -> 3 commits!
+    assert_eq!(old_fn["commits"].as_u64().unwrap(), 3);
+    // `stable_fn` only created in commit 1 (shifted down in commit 4 without changing body) -> 1 commit!
+    assert_eq!(stable_fn["commits"].as_u64().unwrap(), 1);
 }

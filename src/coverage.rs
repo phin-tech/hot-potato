@@ -53,9 +53,13 @@ pub fn lookup_coverage<'a>(
         return Some(c);
     }
     let suffix = format!("/{rel_path}");
-    map.iter()
-        .find(|(k, _)| k.ends_with(&suffix))
-        .map(|(_, v)| v)
+    let mut matches: Vec<(&String, &FileCoverage)> = map
+        .iter()
+        .filter(|(k, _)| k.ends_with(&suffix))
+        .collect();
+    // Deterministic lookup: prefer shortest path (closest match) then lexical tie-break
+    matches.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(b.0)));
+    matches.first().map(|(_, v)| *v)
 }
 
 fn round1(v: f64) -> f64 {
@@ -83,12 +87,14 @@ fn parse_lcov(raw: &str) -> HashMap<String, FileCoverage> {
         } else if l == "end_of_record"
             && let Some(file) = cur_file.take()
         {
+            // Skip empty records with zero executable lines and zero branches (unknown, not 100%)
+            if brf == 0 && lf == 0 {
+                continue;
+            }
             let (kind, pct) = if brf > 0 {
                 ("branch".to_string(), (brh as f64 / brf as f64) * 100.0)
-            } else if lf > 0 {
-                ("line".to_string(), (lh as f64 / lf as f64) * 100.0)
             } else {
-                ("line".to_string(), 100.0)
+                ("line".to_string(), (lh as f64 / lf as f64) * 100.0)
             };
             map.insert(
                 file,
@@ -241,10 +247,11 @@ mod tests {
 
     #[test]
     fn test_parse_lcov_json_and_go() {
-        let lcov = "SF:src/a.ts\nLF:10\nLH:8\nBRF:4\nBRH:1\nend_of_record\n";
+        let lcov = "SF:src/a.ts\nLF:10\nLH:8\nBRF:4\nBRH:1\nend_of_record\nSF:src/empty.ts\nLF:0\nLH:0\nend_of_record\n";
         let lm = parse_lcov(lcov);
         assert_eq!(lm["src/a.ts"].percent, 25.0);
         assert_eq!(lm["src/a.ts"].kind, "branch");
+        assert!(!lm.contains_key("src/empty.ts"));
 
         let py = r#"{"files":{"src/b.py":{"summary":{"num_statements":20,"covered_lines":10,"num_branches":10,"covered_branches":3}}}}"#;
         assert_eq!(parse_json_coverage(py).unwrap()["src/b.py"].percent, 30.0);

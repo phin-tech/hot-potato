@@ -201,8 +201,8 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   <section class="card" id="test-watch-card" style="display:none;">
     <div class="card-head">
       <div>
-        <h2>Test Slop &amp; Gravity Watch</h2>
-        <div class="card-sub">Churning, rewritten, or flaky test files weighted by group gravity (golden / business logic / integration / unit) &mdash; purely additive tests stay quiet</div>
+        <h2>Test Change &amp; Gravity Watch</h2>
+        <div class="card-sub">Churning, frequently deleted, or solo-edited test files weighted by change evidence &amp; labeled by group gravity &mdash; purely additive tests stay quiet</div>
       </div>
     </div>
     <div class="controls">
@@ -216,7 +216,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
             <th>Group</th>
             <th class="right">Score</th>
             <th class="right">Cmts</th>
-            <th class="right">Rewrite %</th>
+            <th class="right">Deletion %</th>
             <th class="right">Solo Edits</th>
             <th class="right">Prod Fan-In</th>
             <th class="right">Cog / Nest</th>
@@ -484,8 +484,8 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
       title = "Why refactor — High payback, add tests first"; tone = "tone-danger";
       text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}), with ${covStr}. Every edit here risks silent regressions. ${fnLabel ? `Wrap ${fnLabel} in characterization tests before splitting it.` : "Add characterization tests before restructuring."}`;
     } else if (f.quadrant === "covered_hot_potato") {
-      title = "Why refactor — Best ROI right now (safe to split)"; tone = "tone-safe";
-      text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}), and protected by ${covStr}. ${fnLabel ? `You can safely decompose ${fnLabel} while the test suite catches regressions.` : "Safe to simplify while existing tests guard behavior."}`;
+      title = "Why investigate — High priority with file coverage"; tone = "tone-safe";
+      text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}), with ${covStr}. ${fnLabel ? `Confirm existing test assertions exercise ${fnLabel}, then decompose nested branches.` : "Confirm existing test assertions cover the hot paths before restructuring."}`;
     } else if (f.quadrant === "hot_potato") {
       title = "Why refactor — Active maintenance tax"; tone = "tone-danger";
       text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}). ${fnLabel ? `Simplifying ${fnLabel} pays back on every future edit.` : "Simplifying this file pays back on every future edit."} Pass --coverage to check test safety first.`;
@@ -518,6 +518,11 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     const why = whyRefactor(f);
     const topFns = (f.functions || []).slice(0, 5)
       .map(fn => `- \`${fn.name}\` (L${fn.start_line}-L${fn.end_line}): cog=${fn.cognitive}, cyc=${fn.cyclomatic}, nest=d${fn.max_nesting}, commits=${fn.commits}`).join("\n");
+    const goal = f.quadrant === "stable_complex" || f.quadrant === "healthy"
+      ? "No proactive refactoring recommended — leave alone unless you are already changing behavior here."
+      : f.quadrant === "unprotected_hot_potato"
+        ? "1. Add characterization tests around the top churning function first.\n2. Decompose deeply nested control flow into focused helpers.\n3. Verify complexity decreased with `hot-potato check` and keep behavior identical."
+        : "1. Verify existing test assertions cover the top churning function.\n2. Extract focused helpers to reduce nesting depth.\n3. Verify complexity decreased with `hot-potato check` and keep all tests green.";
     return [
       `# Refactor Brief: \`${f.path}\``,
       `- **Why:** ${why.text}`,
@@ -526,7 +531,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
       `- **Velocity:** ${f.commits} commits (weighted ${f.velocity.toFixed(2)}), ${Math.round(f.bug_fix_ratio * 100)}% bug-fix, ${f.test_co_change_commits || 0}/${f.commits} commits updated tests (${Math.round((f.test_co_change_ratio || 0) * 100)}%)`,
       `- **Coverage:** ${f.coverage ? f.coverage.percent.toFixed(1) + "% (" + f.coverage.kind + ")" : "none"}`,
       topFns ? `\n## Top Functions\n${topFns}` : "",
-      `\n## Goal\n${f.quadrant === "unprotected_hot_potato" ? "1. Add characterization tests first.\n2. Decompose nested control flow into cohesive helpers.\n3. Confirm Cooldown Win with `hot-potato check`." : "1. Extract pure helpers to reduce nesting <= d3.\n2. Keep existing tests green and confirm Cooldown Win with `hot-potato check`."}`
+      `\n## Goal\n${goal}`
     ].filter(Boolean).join("\n");
   }
 

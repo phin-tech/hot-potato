@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hot Potato — hot-potato</title>
+<style>
+  :root {
+    --bg: #f8fafc; --surface: #ffffff; --surface-subtle: #f1f5f9;
+    --border: #e2e8f0; --border-strong: #cbd5e1;
+    --ink: #0f172a; --ink-muted: #475569; --ink-faint: #64748b;
+    --crimson: #dc2626; --crimson-bg: #fef2f2;
+    --amber: #d97706; --amber-bg: #fffbeb;
+    --orange: #ea580c; --orange-bg: #fff7ed;
+    --blue: #2563eb; --blue-bg: #eff6ff;
+    --green: #15803d; --green-bg: #f0fdf4;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 14px; line-height: 1.5; }
+  .num { font-variant-numeric: tabular-nums; font-family: var(--mono); }
+  .mono { font-family: var(--mono); }
+  .wrap { max-width: 1360px; margin: 0 auto; padding: 20px 24px 56px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .pill { padding: 2px 8px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
+  .btn { cursor: pointer; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; }
+  .btn:hover { background: var(--surface-subtle); }
+  .btn-primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .btn-primary:hover { background: #1e293b; }
+  .banner-warn { padding: 10px 14px; border-radius: 6px; background: var(--amber-bg); border: 1px solid #fcd34d; color: #92400e; margin-bottom: 16px; font-size: 13px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-faint); font-weight: 600; }
+  .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 11px; color: var(--ink-faint); margin-top: 2px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px; margin-bottom: 18px; }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .card-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
+  .card-sub { color: var(--ink-faint); font-size: 12px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--ink-muted); }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .dot-swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  svg.scatter { width: 100%; height: 410px; display: block; background: #fcfcfd; border: 1px solid var(--border); border-radius: 6px; }
+  .scatter-dot { cursor: pointer; }
+  .scatter-dot:hover { stroke: var(--ink); stroke-width: 2; }
+  .tooltip { position: fixed; pointer-events: none; z-index: 60; display: none; background: #0f172a; color: #f8fafc; padding: 10px 12px; border-radius: 6px; font-size: 12px; max-width: 340px; box-shadow: 0 8px 24px rgba(15,23,42,0.22); }
+  .tooltip .tt-path { font-family: var(--mono); font-weight: 700; margin-bottom: 4px; word-break: break-all; }
+  .tooltip .tt-row { display: flex; justify-content: space-between; gap: 16px; color: #cbd5e1; }
+  .tooltip .tt-row strong { color: #fff; font-family: var(--mono); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .search-input { padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 13px; min-width: 230px; font-family: var(--mono); }
+  .filter-pill { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--ink-muted); font-size: 12px; cursor: pointer; font-weight: 500; }
+  .filter-pill.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-faint); font-weight: 600; white-space: nowrap; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--ink); }
+  th.right, td.right { text-align: right; }
+  tbody tr.clickable { cursor: pointer; }
+  tbody tr.clickable:hover { background: var(--surface-subtle); }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; font-family: var(--mono); white-space: nowrap; }
+  .b-hot_potato, .b-unprotected_hot_potato, .b-boiling_over { background: var(--crimson-bg); color: var(--crimson); border: 1px solid #fecaca; }
+  .b-covered_hot_potato, .b-early_warning { background: var(--amber-bg); color: var(--amber); border: 1px solid #fde68a; }
+  .b-heating_up { background: var(--orange-bg); color: var(--orange); border: 1px solid #fed7aa; }
+  .b-stable_complex { background: var(--blue-bg); color: var(--blue); border: 1px solid #bfdbfe; }
+  .b-cooling_down { background: var(--green-bg); color: var(--green); border: 1px solid #bbf7d0; }
+  .b-healthy, .b-chronic, .b-steady, .b-shape { background: var(--surface-subtle); color: var(--ink-faint); border: 1px solid var(--border); }
+  .b-grav-critical { background: var(--crimson-bg); color: var(--crimson); border: 1px solid #fecaca; }
+  .b-grav-high { background: var(--orange-bg); color: var(--orange); border: 1px solid #fed7aa; }
+  .b-grav-medium { background: var(--amber-bg); color: var(--amber); border: 1px solid #fde68a; }
+  .b-grav-low { background: var(--blue-bg); color: var(--blue); border: 1px solid #bfdbfe; }
+  .spark-cell { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
+  .traj-chart { width: 100%; height: 150px; display: block; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 12px; }
+  .drawer-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.35); z-index: 80; display: none; }
+  .drawer-backdrop.open { display: block; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 95vw); background: var(--surface); border-left: 1px solid var(--border); z-index: 90; transform: translateX(100%); transition: transform 0.16s ease-out; display: flex; flex-direction: column; overflow: hidden; }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .drawer-body { padding: 16px 20px 28px; overflow-y: auto; flex: 1; }
+  .drawer-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; margin-bottom: 16px; }
+  .dm { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+  .dm-l { font-size: 10px; text-transform: uppercase; color: var(--ink-faint); font-weight: 600; }
+  .dm-v { font-size: 16px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+  .drawer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .drawer h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-faint); margin: 16px 0 8px; }
+  .why-box { padding: 11px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); margin-bottom: 14px; font-size: 13px; line-height: 1.5; }
+  .why-box.tone-danger { background: var(--crimson-bg); border-color: #fecaca; color: #7f1d1d; }
+  .why-box.tone-safe { background: var(--amber-bg); border-color: #fde68a; color: #78350f; }
+  .why-box.tone-watch { background: var(--orange-bg); border-color: #fed7aa; color: #7c2d12; }
+  .why-box.tone-skip { background: var(--blue-bg); border-color: #bfdbfe; color: #1e3a8a; }
+  .why-box.tone-ok { background: var(--green-bg); border-color: #bbf7d0; color: #14532d; }
+  .why-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 3px; }
+  .guide-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .guide-item { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 13px; font-size: 12.5px; color: var(--ink-muted); }
+  .guide-item strong { color: var(--ink); display: block; margin-bottom: 2px; font-size: 12px; }
+  .empty { color: var(--ink-faint); font-style: italic; padding: 10px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Hot Potato Telemetry <span id="repo-name" class="mono" style="font-weight:500;color:var(--ink-muted)"></span></h1>
+      <div class="meta-row" id="meta-row"></div>
+    </div>
+    <button class="btn" id="btn-download-json">Download JSON</button>
+  </header>
+
+  <div id="shallow-banner" class="banner-warn" style="display:none;">
+    Shallow git clone detected. Re-run with <code>fetch-depth: 0</code> so temporal velocity reflects full history.
+  </div>
+
+  <section class="kpi-grid" id="kpi-grid"></section>
+
+  <section class="guide-strip" aria-label="Why refactor hotspots">
+    <div class="guide-item">
+      <strong>Why refactor Hot Potatoes?</strong>
+      Complex code that changes every week taxes every PR — slower reviews, deeper nesting, and compounding bugs. Simplifying it pays back on every future edit.
+    </div>
+    <div class="guide-item">
+      <strong>Why leave Stable Complex alone?</strong>
+      Messy code nobody touches isn't hurting velocity. Refactoring quiet, working files creates regression risk with little return.
+    </div>
+    <div class="guide-item">
+      <strong>How to act on this report</strong>
+      Refactor <b>Covered Hot</b> files directly (tests guard behavior). Wrap <b>Unprotected Hot</b> files in tests before splitting. Watch <b>Boiling Over</b> (ΔC &gt; 0) first.
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Complexity &times; Velocity Quadrant Plot</h2>
+        <div class="card-sub">X = normalized complexity &middot; Y = recency-weighted git velocity &middot; dot radius = SLOC &middot; click any dot for Function X-Ray</div>
+      </div>
+      <div class="legend" id="scatter-legend"></div>
+    </div>
+    <svg id="scatter-svg" class="scatter" viewBox="0 0 1000 410" preserveAspectRatio="xMidYMid meet"></svg>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Module Health Table</h2>
+        <div class="card-sub" id="table-count"></div>
+      </div>
+    </div>
+    <div class="controls">
+      <input type="search" id="search-box" class="search-input" placeholder="Filter by path..." />
+      <div id="quadrant-filters" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>File</th>
+            <th>Quadrant</th>
+            <th class="right sortable" data-sort="score">Score</th>
+            <th class="right sortable" data-sort="coverage">Coverage</th>
+            <th class="right sortable" data-sort="test_co">Test Δ</th>
+            <th class="right sortable" data-sort="cognitive">Cog (Max)</th>
+            <th class="right sortable" data-sort="traj">Trajectory (ΔC)</th>
+            <th class="right sortable" data-sort="nesting">Max Nest</th>
+            <th class="right sortable" data-sort="velocity">Velocity</th>
+            <th class="right sortable" data-sort="sloc">SLOC</th>
+          </tr>
+        </thead>
+        <tbody id="files-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" id="test-watch-card" style="display:none;">
+    <div class="card-head">
+      <div>
+        <h2>Test Change &amp; Gravity Watch</h2>
+        <div class="card-sub">Churning, frequently deleted, or solo-edited test files weighted by change evidence &amp; labeled by group gravity &mdash; purely additive tests stay quiet</div>
+      </div>
+    </div>
+    <div class="controls">
+      <div id="test-group-filters" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Test File</th>
+            <th>Group</th>
+            <th class="right">Score</th>
+            <th class="right">Cmts</th>
+            <th class="right">Deletion %</th>
+            <th class="right">Solo Edits</th>
+            <th class="right">Prod Fan-In</th>
+            <th class="right">Cog / Nest</th>
+            <th>Signal &amp; Why</th>
+          </tr>
+        </thead>
+        <tbody id="test-hotspots-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <div>
+      <div id="drawer-path" class="mono" style="font-weight:700;font-size:15px;word-break:break-all;"></div>
+      <div id="drawer-badges" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;"></div>
+    </div>
+    <button class="btn" id="drawer-close">Close</button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<script id="hot-potato-data" type="application/json">{"schema_version":1,"meta":{"date":"2026-12-25","generated_at":"2026-12-25T17:50:17.826465+00:00","repo":"hot-potato","commit":"6720921","branch":"main","window":"180d","half_life":"90d","is_shallow":false,"total_commits_analyzed":8,"skipped_bulk_commits":0,"downweighted_cleanup_commits":0},"summary":{"total_files":11,"total_sloc":5773,"coverage_loaded":false,"overall_coverage_pct":null,"boiling_over":0,"early_warnings":0,"cooling_down":0,"flagged_tests":1,"quadrants":{"hot_potato":0,"unprotected_hot_potato":0,"covered_hot_potato":0,"heating_up":10,"stable_complex":0,"healthy":1}},"files":[{"path":"src/score.rs","language":"rust","sloc":798,"cognitive":145,"cyclomatic":134,"max_fn_cognitive":42,"max_fn_cyclomatic":33,"max_nesting":4,"shape":"deeply_nested","commits":4,"velocity":4.0,"authors":["sam@phin.tech"],"bug_fix_commits":1,"bug_fix_ratio":0.25,"test_co_change_commits":2,"test_co_change_ratio":0.5,"last_touched":"2026-12-25T17:37:29+00:00","coverage":null,"complexity_norm":0.475,"velocity_norm":0.423,"score":67.9,"quadrant":"heating_up","complexity_delta":49,"complexity_delta_pct":49.5,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":12.25,"trajectory":"chronic","complexity_series":[{"date":"2026-12-25","ts":1798213409,"commit":"a502d2a","cognitive":99,"cyclomatic":103,"sloc":594},{"date":"2026-12-25","ts":1798214128,"commit":"3ad8622","cognitive":103,"cyclomatic":105,"sloc":609},{"date":"2026-12-25","ts":1798219598,"commit":"ab2bb56","cognitive":104,"cyclomatic":106,"sloc":618},{"date":"2026-12-25","ts":1798220249,"commit":"6720921","cognitive":148,"cyclomatic":136,"sloc":796}],"functions":[{"name":"evaluate_pr_check","start_line":632,"end_line":791,"cognitive":42,"cyclomatic":33,"max_nesting":3,"shape":"balanced","sloc":146,"commits":3,"velocity":3.0,"bug_fix_ratio":0.0,"score":69.5},{"name":"summarize","start_line":301,"end_line":362,"cognitive":14,"cyclomatic":19,"max_nesting":3,"shape":"balanced","sloc":58,"commits":3,"velocity":3.0,"bug_fix_ratio":0.33,"score":68.9},{"name":"apply_complexity_velocity","start_line":253,"end_line":299,"cognitive":13,"cyclomatic":7,"max_nesting":3,"shape":"balanced","sloc":45,"commits":2,"velocity":2.0,"bug_fix_ratio":0.5,"score":67.8},{"name":"classify_quadrant","start_line":557,"end_line":586,"cognitive":11,"cyclomatic":9,"max_nesting":3,"shape":"balanced","sloc":28,"commits":2,"velocity":2.0,"bug_fix_ratio":0.5,"score":67.4},{"name":"score_test_hotspots","start_line":367,"end_line":487,"cognitive":25,"cyclomatic":13,"max_nesting":4,"shape":"deeply_nested","sloc":107,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":63.8},{"name":"classify_trajectory","start_line":526,"end_line":554,"cognitive":13,"cyclomatic":11,"max_nesting":2,"shape":"flat_dispatcher","sloc":25,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.6},{"name":"build_test_verdict","start_line":490,"end_line":524,"cognitive":10,"cyclomatic":10,"max_nesting":1,"shape":"flat_dispatcher","sloc":35,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.0},{"name":"compute_complexity_velocity","start_line":187,"end_line":248,"cognitive":8,"cyclomatic":7,"max_nesting":1,"shape":"balanced","sloc":57,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":61.5},{"name":"compute_function_deltas","start_line":802,"end_line":824,"cognitive":3,"cyclomatic":3,"max_nesting":2,"shape":"balanced","sloc":23,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":58.1},{"name":"log_norm","start_line":39,"end_line":46,"cognitive":2,"cyclomatic":3,"max_nesting":1,"shape":"balanced","sloc":8,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":56.1},{"name":"percentile","start_line":26,"end_line":34,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":9,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"coverage_multiplier","start_line":56,"end_line":61,"cognitive":1,"cyclomatic":4,"max_nesting":1,"shape":"balanced","sloc":6,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"kind_rank","start_line":793,"end_line":800,"cognitive":1,"cyclomatic":6,"max_nesting":1,"shape":"balanced","sloc":8,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"risk_to_display_score","start_line":48,"end_line":54,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":7,"commits":0,"velocity":0.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"score_repo","start_line":63,"end_line":183,"cognitive":0,"cyclomatic":1,"max_nesting":2,"shape":"balanced","sloc":113,"commits":3,"velocity":3.0,"bug_fix_ratio":0.33,"score":0.0},{"name":"attach_function_hotspots","start_line":588,"end_line":629,"cognitive":0,"cyclomatic":1,"max_nesting":2,"shape":"balanced","sloc":39,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_geometric_mean_requires_both_signals","start_line":831,"end_line":849,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":18,"commits":2,"velocity":2.0,"bug_fix_ratio":0.5,"score":0.0},{"name":"test_log_norm_bounds","start_line":852,"end_line":857,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":6,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_complexity_velocity_trajectories","start_line":860,"end_line":890,"cognitive":0,"cyclomatic":1,"max_nesting":2,"shape":"balanced","sloc":28,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0}],"coupled_files":[{"path":"src/report.rs","shared_commits":4,"coupling_ratio":1.0},{"path":"src/main.rs","shared_commits":4,"coupling_ratio":1.0},{"path":"src/model.rs","shared_commits":4,"coupling_ratio":1.0},{"path":"src/html.rs","shared_commits":4,"coupling_ratio":1.0},{"path":"src/git.rs","shared_commits":3,"coupling_ratio":0.75}],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":2,"coupling_ratio":0.5}]},{"path":"src/report.rs","language":"rust","sloc":696,"cognitive":107,"cyclomatic":95,"max_fn_cognitive":27,"max_fn_cyclomatic":20,"max_nesting":4,"shape":"deeply_nested","commits":5,"velocity":5.0,"authors":["sam@phin.tech"],"bug_fix_commits":1,"bug_fix_ratio":0.2,"test_co_change_commits":2,"test_co_change_ratio":0.4,"last_touched":"2026-12-25T17:37:29+00:00","coverage":null,"complexity_norm":0.453,"velocity_norm":0.449,"score":67.9,"quadrant":"heating_up","complexity_delta":40,"complexity_delta_pct":59.7,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":8.0,"trajectory":"chronic","complexity_series":[{"date":"2026-12-25","ts":1798213409,"commit":"a502d2a","cognitive":67,"cyclomatic":52,"sloc":442},{"date":"2026-12-25","ts":1798214128,"commit":"3ad8622","cognitive":69,"cyclomatic":53,"sloc":454},{"date":"2026-12-25","ts":1798219428,"commit":"f9b1425","cognitive":74,"cyclomatic":69,"sloc":535},{"date":"2026-12-25","ts":1798219598,"commit":"ab2bb56","cognitive":94,"cyclomatic":86,"sloc":600},{"date":"2026-12-25","ts":1798220249,"commit":"6720921","cognitive":107,"cyclomatic":95,"sloc":696}],"functions":[{"name":"render_scan_table","start_line":32,"end_line":194,"cognitive":27,"cyclomatic":19,"max_nesting":3,"shape":"balanced","sloc":156,"commits":4,"velocity":4.0,"bug_fix_ratio":0.25,"score":70.6},{"name":"render_scan_markdown","start_line":196,"end_line":319,"cognitive":18,"cyclomatic":10,"max_nesting":3,"shape":"balanced","sloc":120,"commits":4,"velocity":4.0,"bug_fix_ratio":0.0,"score":69.2},{"name":"render_check_markdown","start_line":401,"end_line":509,"cognitive":18,"cyclomatic":13,"max_nesting":4,"shape":"deeply_nested","sloc":105,"commits":3,"velocity":3.0,"bug_fix_ratio":0.0,"score":68.3},{"name":"render_check_table","start_line":321,"end_line":399,"cognitive":17,"cyclomatic":18,"max_nesting":2,"shape":"flat_dispatcher","sloc":77,"commits":3,"velocity":3.0,"bug_fix_ratio":0.0,"score":68.2},{"name":"render_explain_table","start_line":511,"end_line":626,"cognitive":12,"cyclomatic":10,"max_nesting":2,"shape":"flat_dispatcher","sloc":113,"commits":3,"velocity":3.0,"bug_fix_ratio":0.0,"score":67.5},{"name":"why_refactor","start_line":638,"end_line":728,"cognitive":9,"cyclomatic":20,"max_nesting":2,"shape":"flat_dispatcher","sloc":89,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":65.4},{"name":"render_unicode_sparkline","start_line":11,"end_line":30,"cognitive":4,"cyclomatic":3,"max_nesting":2,"shape":"balanced","sloc":20,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":59.3},{"name":"truncate","start_line":628,"end_line":636,"cognitive":2,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":9,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":56.1}],"coupled_files":[{"path":"src/html.rs","shared_commits":5,"coupling_ratio":1.0},{"path":"src/score.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/model.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/main.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/git.rs","shared_commits":3,"coupling_ratio":0.6}],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":2,"coupling_ratio":0.4}]},{"path":"src/main.rs","language":"rust","sloc":359,"cognitive":60,"cyclomatic":52,"max_fn_cognitive":39,"max_fn_cyclomatic":35,"max_nesting":4,"shape":"deeply_nested","commits":4,"velocity":4.0,"authors":["sam@phin.tech"],"bug_fix_commits":1,"bug_fix_ratio":0.25,"test_co_change_commits":2,"test_co_change_ratio":0.5,"last_touched":"2026-12-25T17:37:29+00:00","coverage":null,"complexity_norm":0.449,"velocity_norm":0.423,"score":67.3,"quadrant":"heating_up","complexity_delta":0,"complexity_delta_pct":0.0,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":0.0,"trajectory":"chronic","complexity_series":[{"date":"2026-12-25","ts":1798213409,"commit":"a502d2a","cognitive":60,"cyclomatic":52,"sloc":339},{"date":"2026-12-25","ts":1798214128,"commit":"3ad8622","cognitive":60,"cyclomatic":52,"sloc":347},{"date":"2026-12-25","ts":1798219598,"commit":"ab2bb56","cognitive":60,"cyclomatic":52,"sloc":353},{"date":"2026-12-25","ts":1798220249,"commit":"6720921","cognitive":60,"cyclomatic":52,"sloc":359}],"functions":[{"name":"run","start_line":130,"end_line":311,"cognitive":39,"cyclomatic":35,"max_nesting":3,"shape":"balanced","sloc":166,"commits":4,"velocity":4.0,"bug_fix_ratio":0.25,"score":71.0},{"name":"execute_scan","start_line":313,"end_line":409,"cognitive":19,"cyclomatic":9,"max_nesting":4,"shape":"deeply_nested","sloc":89,"commits":4,"velocity":4.0,"bug_fix_ratio":0.25,"score":70.0},{"name":"main","start_line":120,"end_line":128,"cognitive":1,"cyclomatic":4,"max_nesting":1,"shape":"balanced","sloc":9,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"write_output","start_line":411,"end_line":420,"cognitive":1,"cyclomatic":4,"max_nesting":2,"shape":"balanced","sloc":10,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8}],"coupled_files":[{"path":"src/report.rs","shared_commits":4,"coupling_ratio":1.0},{"path":"src/score.rs","shared_commits":4,"coupling_ratio":1.0},{"path":"src/model.rs","shared_commits":4,"coupling_ratio":1.0},{"path":"src/html.rs","shared_commits":4,"coupling_ratio":1.0},{"path":"src/git.rs","shared_commits":3,"coupling_ratio":0.75}],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":2,"coupling_ratio":0.5}]},{"path":"src/git.rs","language":"rust","sloc":987,"cognitive":203,"cyclomatic":150,"max_fn_cognitive":72,"max_fn_cyclomatic":36,"max_nesting":5,"shape":"deeply_nested","commits":3,"velocity":3.0,"authors":["sam@phin.tech"],"bug_fix_commits":0,"bug_fix_ratio":0.0,"test_co_change_commits":1,"test_co_change_ratio":0.33,"last_touched":"2026-12-25T17:37:29+00:00","coverage":null,"complexity_norm":0.5,"velocity_norm":0.387,"score":66.7,"quadrant":"heating_up","complexity_delta":35,"complexity_delta_pct":20.7,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":11.67,"trajectory":"chronic","complexity_series":[{"date":"2026-12-25","ts":1798213409,"commit":"a502d2a","cognitive":169,"cyclomatic":122,"sloc":774},{"date":"2026-12-25","ts":1798219598,"commit":"ab2bb56","cognitive":178,"cyclomatic":126,"sloc":811},{"date":"2026-12-25","ts":1798220249,"commit":"6720921","cognitive":204,"cyclomatic":139,"sloc":887}],"functions":[{"name":"collect_velocity","start_line":188,"end_line":454,"cognitive":72,"cyclomatic":36,"max_nesting":4,"shape":"deeply_nested","sloc":241,"commits":3,"velocity":3.0,"bug_fix_ratio":0.0,"score":70.1},{"name":"temporal_coupling_split","start_line":925,"end_line":977,"cognitive":21,"cyclomatic":9,"max_nesting":5,"shape":"deeply_nested","sloc":49,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":67.0},{"name":"sample_file_history","start_line":803,"end_line":923,"cognitive":24,"cyclomatic":17,"max_nesting":3,"shape":"balanced","sloc":103,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":63.8},{"name":"coupled_prod_for_test","start_line":982,"end_line":1036,"cognitive":11,"cyclomatic":9,"max_nesting":3,"shape":"balanced","sloc":52,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.3},{"name":"diff_files","start_line":738,"end_line":784,"cognitive":10,"cyclomatic":8,"max_nesting":2,"shape":"balanced","sloc":45,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.0},{"name":"is_cleanup_commit","start_line":173,"end_line":186,"cognitive":4,"cyclomatic":9,"max_nesting":1,"shape":"balanced","sloc":13,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":59.3},{"name":"parse_hunk_new_range","start_line":698,"end_line":717,"cognitive":4,"cyclomatic":8,"max_nesting":1,"shape":"balanced","sloc":20,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":59.3},{"name":"resolve_merge_base","start_line":720,"end_line":735,"cognitive":3,"cyclomatic":3,"max_nesting":2,"shape":"balanced","sloc":16,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":58.1},{"name":"parse_rename_path","start_line":139,"end_line":156,"cognitive":2,"cyclomatic":3,"max_nesting":1,"shape":"balanced","sloc":18,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":56.1},{"name":"repo_root","start_line":50,"end_line":63,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":14,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"load_blame_ignore_revs","start_line":102,"end_line":111,"cognitive":1,"cyclomatic":2,"max_nesting":2,"shape":"balanced","sloc":10,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"collect_function_velocity","start_line":460,"end_line":500,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":38,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"read_file_at_ref","start_line":786,"end_line":798,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":13,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"compute_file_function_velocity_ast","start_line":503,"end_line":670,"cognitive":45,"cyclomatic":28,"max_nesting":5,"shape":"deeply_nested","sloc":153,"commits":0,"velocity":0.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"hash_functions_by_key","start_line":672,"end_line":692,"cognitive":3,"cyclomatic":3,"max_nesting":2,"shape":"balanced","sloc":21,"commits":0,"velocity":0.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"current_commit_and_branch","start_line":65,"end_line":89,"cognitive":0,"cyclomatic":1,"max_nesting":1,"shape":"balanced","sloc":23,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"is_shallow_repo","start_line":91,"end_line":100,"cognitive":0,"cyclomatic":1,"max_nesting":1,"shape":"balanced","sloc":10,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"is_bug_fix_subject","start_line":113,"end_line":134,"cognitive":0,"cyclomatic":1,"max_nesting":1,"shape":"balanced","sloc":22,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"clean_joined_path","start_line":158,"end_line":161,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":4,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_parse_rename_path","start_line":1043,"end_line":1057,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":15,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_parse_hunk_new_range","start_line":1060,"end_line":1064,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":5,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_is_bug_fix_subject","start_line":1067,"end_line":1073,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":7,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_temporal_coupling_splits_prod_and_tests","start_line":1076,"end_line":1098,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":23,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_monorepo_scoped_coupling_isolates_packages","start_line":1101,"end_line":1112,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":12,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0}],"coupled_files":[{"path":"src/report.rs","shared_commits":3,"coupling_ratio":1.0},{"path":"src/score.rs","shared_commits":3,"coupling_ratio":1.0},{"path":"src/model.rs","shared_commits":3,"coupling_ratio":1.0},{"path":"src/html.rs","shared_commits":3,"coupling_ratio":1.0},{"path":"src/main.rs","shared_commits":3,"coupling_ratio":1.0}],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":1,"coupling_ratio":0.3333333333333333}]},{"path":"src/analyze/treesitter.rs","language":"rust","sloc":927,"cognitive":173,"cyclomatic":220,"max_fn_cognitive":51,"max_fn_cyclomatic":27,"max_nesting":5,"shape":"deeply_nested","commits":2,"velocity":2.0,"authors":["sam@phin.tech"],"bug_fix_commits":0,"bug_fix_ratio":0.0,"test_co_change_commits":1,"test_co_change_ratio":0.5,"last_touched":"2026-12-25T17:20:50+00:00","coverage":null,"complexity_norm":0.486,"velocity_norm":0.333,"score":64.7,"quadrant":"heating_up","complexity_delta":60,"complexity_delta_pct":53.1,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":30.0,"trajectory":"chronic","complexity_series":[{"date":"2026-12-25","ts":1798213409,"commit":"a502d2a","cognitive":113,"cyclomatic":175,"sloc":715},{"date":"2026-12-25","ts":1798219250,"commit":"cb1dec3","cognitive":173,"cyclomatic":220,"sloc":927}],"functions":[{"name":"walk_node_metrics","start_line":183,"end_line":349,"cognitive":51,"cyclomatic":27,"max_nesting":4,"shape":"deeply_nested","sloc":142,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":68.2},{"name":"extract_function_name","start_line":782,"end_line":842,"cognitive":15,"cyclomatic":15,"max_nesting":3,"shape":"balanced","sloc":60,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":66.5},{"name":"is_recursive_call","start_line":656,"end_line":701,"cognitive":10,"cyclomatic":10,"max_nesting":2,"shape":"flat_dispatcher","sloc":44,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":65.6},{"name":"extract_scope_name","start_line":703,"end_line":743,"cognitive":10,"cyclomatic":10,"max_nesting":4,"shape":"deeply_nested","sloc":41,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":65.6},{"name":"is_function_node","start_line":382,"end_line":407,"cognitive":6,"cyclomatic":10,"max_nesting":2,"shape":"flat_dispatcher","sloc":25,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":64.3},{"name":"is_jump_with_label","start_line":634,"end_line":654,"cognitive":6,"cyclomatic":11,"max_nesting":2,"shape":"flat_dispatcher","sloc":21,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":64.3},{"name":"is_case_arm","start_line":563,"end_line":591,"cognitive":5,"cyclomatic":9,"max_nesting":3,"shape":"balanced","sloc":27,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":63.7},{"name":"extract_elixir_fn_name","start_line":745,"end_line":780,"cognitive":21,"cyclomatic":8,"max_nesting":5,"shape":"deeply_nested","sloc":35,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":63.5},{"name":"is_else_if_node","start_line":474,"end_line":500,"cognitive":4,"cyclomatic":10,"max_nesting":2,"shape":"flat_dispatcher","sloc":27,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":62.9},{"name":"elixir_has_body","start_line":359,"end_line":380,"cognitive":13,"cyclomatic":7,"max_nesting":5,"shape":"deeply_nested","sloc":22,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.6},{"name":"collect_functions","start_line":108,"end_line":155,"cognitive":3,"cyclomatic":3,"max_nesting":1,"shape":"balanced","sloc":40,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":61.8},{"name":"is_else_clause","start_line":535,"end_line":552,"cognitive":3,"cyclomatic":8,"max_nesting":2,"shape":"balanced","sloc":17,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":61.8},{"name":"boolean_op_of","start_line":593,"end_line":611,"cognitive":3,"cyclomatic":9,"max_nesting":1,"shape":"balanced","sloc":19,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":61.8},{"name":"collect_boolean_ops","start_line":617,"end_line":632,"cognitive":7,"cyclomatic":4,"max_nesting":2,"shape":"balanced","sloc":16,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":61.1},{"name":"is_structural_branch","start_line":421,"end_line":472,"cognitive":2,"cyclomatic":8,"max_nesting":1,"shape":"balanced","sloc":52,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":59.9},{"name":"is_else_or_elif_clause","start_line":514,"end_line":533,"cognitive":2,"cyclomatic":8,"max_nesting":2,"shape":"balanced","sloc":19,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":59.9},{"name":"count_sloc","start_line":844,"end_line":856,"cognitive":2,"cyclomatic":5,"max_nesting":1,"shape":"balanced","sloc":13,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":59.9},{"name":"analyze_source","start_line":59,"end_line":99,"cognitive":2,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":35,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":56.1},{"name":"TsLangKind::from_path","start_line":17,"end_line":33,"cognitive":1,"cyclomatic":10,"max_nesting":1,"shape":"flat_dispatcher","sloc":17,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":55.6},{"name":"TsLangKind::ts_language","start_line":35,"end_line":45,"cognitive":1,"cyclomatic":9,"max_nesting":1,"shape":"balanced","sloc":11,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":55.6},{"name":"TsLangKind::model_language","start_line":47,"end_line":56,"cognitive":1,"cyclomatic":8,"max_nesting":1,"shape":"balanced","sloc":10,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":55.6},{"name":"walk_top_level","start_line":157,"end_line":168,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":12,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":55.6},{"name":"is_nested_callable","start_line":409,"end_line":419,"cognitive":1,"cyclomatic":7,"max_nesting":1,"shape":"balanced","sloc":11,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":55.6},{"name":"is_else_if_body","start_line":502,"end_line":512,"cognitive":1,"cyclomatic":7,"max_nesting":1,"shape":"balanced","sloc":11,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":55.6},{"name":"elixir_call_target","start_line":351,"end_line":357,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":7,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"has_child_if","start_line":554,"end_line":561,"cognitive":1,"cyclomatic":4,"max_nesting":1,"shape":"balanced","sloc":8,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"walk_function_body","start_line":170,"end_line":180,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":11,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"is_boolean_expr","start_line":613,"end_line":615,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":3,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_go_cognitive_and_cyclomatic","start_line":863,"end_line":893,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":28,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_python_cognitive_and_nesting","start_line":896,"end_line":918,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":23,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_typescript_arrow_and_methods","start_line":921,"end_line":939,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":19,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_rust_impl_methods","start_line":942,"end_line":965,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":23,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_elixir_module_functions_and_branches","start_line":968,"end_line":1017,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":48,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0}],"coupled_files":[{"path":"src/config.rs","shared_commits":2,"coupling_ratio":1.0},{"path":"src/model.rs","shared_commits":2,"coupling_ratio":1.0}],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":1,"coupling_ratio":0.5}]},{"path":"src/model.rs","language":"rust","sloc":374,"cognitive":12,"cyclomatic":60,"max_fn_cognitive":5,"max_fn_cyclomatic":10,"max_nesting":1,"shape":"flat_dispatcher","commits":5,"velocity":5.0,"authors":["sam@phin.tech"],"bug_fix_commits":1,"bug_fix_ratio":0.2,"test_co_change_commits":2,"test_co_change_ratio":0.4,"last_touched":"2026-12-25T17:37:29+00:00","coverage":null,"complexity_norm":0.31,"velocity_norm":0.449,"score":63.6,"quadrant":"heating_up","complexity_delta":0,"complexity_delta_pct":0.0,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":0.0,"trajectory":"chronic","complexity_series":[{"date":"2026-12-25","ts":1798213409,"commit":"a502d2a","cognitive":12,"cyclomatic":56,"sloc":322},{"date":"2026-12-25","ts":1798214128,"commit":"3ad8622","cognitive":12,"cyclomatic":58,"sloc":330},{"date":"2026-12-25","ts":1798219250,"commit":"cb1dec3","cognitive":12,"cyclomatic":60,"sloc":333},{"date":"2026-12-25","ts":1798219598,"commit":"ab2bb56","cognitive":12,"cyclomatic":60,"sloc":340},{"date":"2026-12-25","ts":1798220249,"commit":"6720921","cognitive":12,"cyclomatic":60,"sloc":374}],"functions":[{"name":"ComplexityShape::classify","start_line":59,"end_line":67,"cognitive":5,"cyclomatic":5,"max_nesting":1,"shape":"balanced","sloc":9,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":60.1},{"name":"Quadrant::label","start_line":130,"end_line":139,"cognitive":1,"cyclomatic":8,"max_nesting":1,"shape":"balanced","sloc":10,"commits":2,"velocity":2.0,"bug_fix_ratio":0.5,"score":57.4},{"name":"Quadrant::emoji","start_line":141,"end_line":150,"cognitive":1,"cyclomatic":8,"max_nesting":1,"shape":"balanced","sloc":10,"commits":2,"velocity":2.0,"bug_fix_ratio":0.5,"score":57.4},{"name":"Language::from_path","start_line":21,"end_line":32,"cognitive":1,"cyclomatic":9,"max_nesting":1,"shape":"balanced","sloc":12,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":55.6},{"name":"Language::fmt","start_line":36,"end_line":47,"cognitive":1,"cyclomatic":10,"max_nesting":1,"shape":"flat_dispatcher","sloc":12,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":55.6},{"name":"ComplexityShape::tag","start_line":69,"end_line":75,"cognitive":1,"cyclomatic":5,"max_nesting":1,"shape":"balanced","sloc":7,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"Trajectory::label","start_line":90,"end_line":98,"cognitive":1,"cyclomatic":7,"max_nesting":1,"shape":"balanced","sloc":9,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"Trajectory::emoji","start_line":100,"end_line":108,"cognitive":1,"cyclomatic":7,"max_nesting":1,"shape":"balanced","sloc":9,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"Quadrant::is_critical","start_line":123,"end_line":128,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":6,"commits":2,"velocity":2.0,"bug_fix_ratio":0.5,"score":0.0}],"coupled_files":[{"path":"src/main.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/html.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/report.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/score.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/config.rs","shared_commits":3,"coupling_ratio":0.6}],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":2,"coupling_ratio":0.4}]},{"path":"src/config.rs","language":"rust","sloc":575,"cognitive":38,"cyclomatic":89,"max_fn_cognitive":9,"max_fn_cyclomatic":17,"max_nesting":3,"shape":"balanced","commits":3,"velocity":3.0,"authors":["sam@phin.tech"],"bug_fix_commits":0,"bug_fix_ratio":0.0,"test_co_change_commits":1,"test_co_change_ratio":0.33,"last_touched":"2026-12-25T17:37:29+00:00","coverage":null,"complexity_norm":0.379,"velocity_norm":0.387,"score":63.5,"quadrant":"heating_up","complexity_delta":20,"complexity_delta_pct":142.9,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":6.67,"trajectory":"chronic","complexity_series":[{"date":"2026-12-25","ts":1798213409,"commit":"a502d2a","cognitive":14,"cyclomatic":38,"sloc":243},{"date":"2026-12-25","ts":1798219250,"commit":"cb1dec3","cognitive":14,"cyclomatic":39,"sloc":247},{"date":"2026-12-25","ts":1798220249,"commit":"6720921","cognitive":34,"cyclomatic":87,"sloc":557}],"functions":[{"name":"Config::default","start_line":300,"end_line":346,"cognitive":3,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":47,"commits":3,"velocity":3.0,"bug_fix_ratio":0.0,"score":63.4},{"name":"TestClassifier::from_config","start_line":198,"end_line":250,"cognitive":9,"cyclomatic":10,"max_nesting":3,"shape":"balanced","sloc":51,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":61.8},{"name":"TestClassifier::classify","start_line":253,"end_line":275,"cognitive":7,"cyclomatic":6,"max_nesting":2,"shape":"balanced","sloc":23,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":61.1},{"name":"is_test_file","start_line":489,"end_line":508,"cognitive":2,"cyclomatic":17,"max_nesting":0,"shape":"flat_dispatcher","sloc":20,"commits":2,"velocity":2.0,"bug_fix_ratio":0.0,"score":59.9},{"name":"Config::load","start_line":350,"end_line":367,"cognitive":4,"cyclomatic":4,"max_nesting":3,"shape":"balanced","sloc":18,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":59.3},{"name":"parse_duration_days","start_line":472,"end_line":487,"cognitive":4,"cyclomatic":5,"max_nesting":1,"shape":"balanced","sloc":16,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":59.3},{"name":"package_scope","start_line":408,"end_line":442,"cognitive":2,"cyclomatic":3,"max_nesting":1,"shape":"balanced","sloc":35,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":56.1},{"name":"scopes_match","start_line":458,"end_line":470,"cognitive":2,"cyclomatic":4,"max_nesting":1,"shape":"balanced","sloc":11,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":56.1},{"name":"TestGravity::weight","start_line":51,"end_line":58,"cognitive":1,"cyclomatic":6,"max_nesting":1,"shape":"balanced","sloc":8,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"TestGravity::label","start_line":64,"end_line":71,"cognitive":1,"cyclomatic":6,"max_nesting":1,"shape":"balanced","sloc":8,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"TestGravity::emoji","start_line":73,"end_line":80,"cognitive":1,"cyclomatic":6,"max_nesting":1,"shape":"balanced","sloc":8,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"Config::build_exclude_globset","start_line":380,"end_line":386,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":7,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"Config::build_author_globset","start_line":388,"end_line":398,"cognitive":1,"cyclomatic":2,"max_nesting":1,"shape":"balanced","sloc":11,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"PolicyConfig::default","start_line":16,"end_line":22,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":7,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"CoverageConfig::default","start_line":33,"end_line":38,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":6,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"TestGravity::is_high_stakes","start_line":60,"end_line":62,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":3,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"default_true","start_line":92,"end_line":94,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":3,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"TestsConfig::default","start_line":105,"end_line":110,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":6,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"default_test_groups","start_line":113,"end_line":175,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":63,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"TestClassifier::is_test_artifact","start_line":277,"end_line":279,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":3,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"Config::since_days","start_line":369,"end_line":372,"cognitive":0,"cyclomatic":1,"max_nesting":1,"shape":"balanced","sloc":4,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"Config::half_life_days","start_line":374,"end_line":378,"cognitive":0,"cyclomatic":1,"max_nesting":1,"shape":"balanced","sloc":5,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"Config::build_test_classifier","start_line":400,"end_line":402,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":3,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"companion_stem","start_line":445,"end_line":456,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":12,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"is_likely_source_file","start_line":510,"end_line":549,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":40,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_parse_duration_days","start_line":556,"end_line":560,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":5,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_is_test_file","start_line":563,"end_line":570,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":8,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_ignore_authors_bot_literal_brackets","start_line":573,"end_line":578,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":6,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_classifier_custom_groups_take_precedence","start_line":581,"end_line":616,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":30,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_package_scopes_match_single_and_monorepo","start_line":619,"end_line":631,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":11,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0}],"coupled_files":[{"path":"src/model.rs","shared_commits":3,"coupling_ratio":1.0},{"path":"src/score.rs","shared_commits":2,"coupling_ratio":0.6666666666666666},{"path":"src/report.rs","shared_commits":2,"coupling_ratio":0.6666666666666666},{"path":"src/html.rs","shared_commits":2,"coupling_ratio":0.6666666666666666},{"path":"src/main.rs","shared_commits":2,"coupling_ratio":0.6666666666666666}],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":1,"coupling_ratio":0.3333333333333333}]},{"path":"src/coverage.rs","language":"rust","sloc":240,"cognitive":58,"cyclomatic":39,"max_fn_cognitive":25,"max_fn_cyclomatic":13,"max_nesting":4,"shape":"deeply_nested","commits":1,"velocity":1.0,"authors":["sam@phin.tech"],"bug_fix_commits":0,"bug_fix_ratio":0.0,"test_co_change_commits":1,"test_co_change_ratio":1.0,"last_touched":"2026-12-25T15:43:29+00:00","coverage":null,"complexity_norm":0.433,"velocity_norm":0.24,"score":59.4,"quadrant":"heating_up","complexity_delta":0,"complexity_delta_pct":null,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":0.0,"trajectory":"steady","complexity_series":[],"functions":[{"name":"parse_json_coverage","start_line":115,"end_line":197,"cognitive":25,"cyclomatic":13,"max_nesting":4,"shape":"deeply_nested","sloc":78,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":63.8},{"name":"parse_lcov","start_line":69,"end_line":113,"cognitive":16,"cyclomatic":11,"max_nesting":3,"shape":"balanced","sloc":43,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":63.1},{"name":"parse_go_coverprofile","start_line":199,"end_line":242,"cognitive":11,"cyclomatic":7,"max_nesting":2,"shape":"balanced","sloc":44,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.3},{"name":"load_coverage","start_line":21,"end_line":46,"cognitive":5,"cyclomatic":4,"max_nesting":2,"shape":"balanced","sloc":24,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":60.1},{"name":"lookup_coverage","start_line":48,"end_line":63,"cognitive":1,"cyclomatic":2,"max_nesting":2,"shape":"balanced","sloc":15,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":51.8},{"name":"round1","start_line":65,"end_line":67,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":3,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_parse_lcov_json_and_go","start_line":249,"end_line":265,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":14,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0}],"coupled_files":[],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":1,"coupling_ratio":1.0}]},{"path":"src/analyze/mod.rs","language":"rust","sloc":120,"cognitive":28,"cyclomatic":19,"max_fn_cognitive":11,"max_fn_cyclomatic":8,"max_nesting":4,"shape":"deeply_nested","commits":1,"velocity":1.0,"authors":["sam@phin.tech"],"bug_fix_commits":0,"bug_fix_ratio":0.0,"test_co_change_commits":1,"test_co_change_ratio":1.0,"last_touched":"2026-12-25T15:43:29+00:00","coverage":null,"complexity_norm":0.377,"velocity_norm":0.24,"score":57.8,"quadrant":"heating_up","complexity_delta":0,"complexity_delta_pct":null,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":0.0,"trajectory":"steady","complexity_series":[],"functions":[{"name":"discover_files","start_line":36,"end_line":70,"cognitive":11,"cyclomatic":8,"max_nesting":2,"shape":"balanced","sloc":32,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.3},{"name":"sample_complexity_series","start_line":98,"end_line":136,"cognitive":10,"cyclomatic":5,"max_nesting":4,"shape":"deeply_nested","sloc":39,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.0},{"name":"is_generated_source","start_line":25,"end_line":33,"cognitive":3,"cyclomatic":3,"max_nesting":3,"shape":"balanced","sloc":9,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":58.1},{"name":"analyze_source","start_line":73,"end_line":76,"cognitive":2,"cyclomatic":1,"max_nesting":1,"shape":"balanced","sloc":4,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":56.1},{"name":"analyze_files","start_line":79,"end_line":94,"cognitive":2,"cyclomatic":2,"max_nesting":2,"shape":"balanced","sloc":16,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":56.1}],"coupled_files":[],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":1,"coupling_ratio":1.0}]},{"path":"src/analyze/fallback.rs","language":"rust","sloc":54,"cognitive":13,"cyclomatic":11,"max_fn_cognitive":13,"max_fn_cyclomatic":11,"max_nesting":3,"shape":"balanced","commits":1,"velocity":1.0,"authors":["sam@phin.tech"],"bug_fix_commits":0,"bug_fix_ratio":0.0,"test_co_change_commits":1,"test_co_change_ratio":1.0,"last_touched":"2026-12-25T15:43:29+00:00","coverage":null,"complexity_norm":0.356,"velocity_norm":0.24,"score":57.1,"quadrant":"heating_up","complexity_delta":0,"complexity_delta_pct":null,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":0.0,"trajectory":"steady","complexity_series":[],"functions":[{"name":"analyze_source","start_line":10,"end_line":62,"cognitive":13,"cyclomatic":11,"max_nesting":3,"shape":"balanced","sloc":49,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":62.6}],"coupled_files":[],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":1,"coupling_ratio":1.0}]},{"path":"src/html.rs","language":"rust","sloc":643,"cognitive":0,"cyclomatic":3,"max_fn_cognitive":0,"max_fn_cyclomatic":1,"max_nesting":0,"shape":"balanced","commits":5,"velocity":5.0,"authors":["sam@phin.tech"],"bug_fix_commits":1,"bug_fix_ratio":0.2,"test_co_change_commits":2,"test_co_change_ratio":0.4,"last_touched":"2026-12-25T17:37:29+00:00","coverage":null,"complexity_norm":0.0,"velocity_norm":0.449,"score":0.0,"quadrant":"healthy","complexity_delta":0,"complexity_delta_pct":null,"complexity_velocity":0.0,"complexity_velocity_norm":0.0,"complexity_drift_per_commit":0.0,"trajectory":"steady","complexity_series":[{"date":"2026-12-25","ts":1798213409,"commit":"a502d2a","cognitive":0,"cyclomatic":3,"sloc":479},{"date":"2026-12-25","ts":1798214128,"commit":"3ad8622","cognitive":0,"cyclomatic":3,"sloc":487},{"date":"2026-12-25","ts":1798219428,"commit":"f9b1425","cognitive":0,"cyclomatic":3,"sloc":555},{"date":"2026-12-25","ts":1798219598,"commit":"ab2bb56","cognitive":0,"cyclomatic":3,"sloc":573},{"date":"2026-12-25","ts":1798220249,"commit":"6720921","cognitive":0,"cyclomatic":3,"sloc":638}],"functions":[{"name":"render_html_dashboard","start_line":7,"end_line":15,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":8,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"escape_html","start_line":17,"end_line":22,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":6,"commits":1,"velocity":1.0,"bug_fix_ratio":0.0,"score":0.0},{"name":"test_html_embeds_valid_json","start_line":648,"end_line":682,"cognitive":0,"cyclomatic":1,"max_nesting":0,"shape":"balanced","sloc":35,"commits":3,"velocity":3.0,"bug_fix_ratio":0.33,"score":0.0}],"coupled_files":[{"path":"src/report.rs","shared_commits":5,"coupling_ratio":1.0},{"path":"src/model.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/score.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/main.rs","shared_commits":4,"coupling_ratio":0.8},{"path":"src/git.rs","shared_commits":3,"coupling_ratio":0.6}],"coupled_tests":[{"path":"tests/integration_test.rs","shared_commits":2,"coupling_ratio":0.4}]}],"test_hotspots":[{"path":"tests/integration_test.rs","group":"unit","gravity":"low","why":"Frequent deletions or wide prod fan-in can indicate coupling to internals.","sloc":317,"cognitive":7,"max_nesting":2,"commits":2,"velocity":2.0,"lines_added":284,"lines_deleted":0,"rewrite_ratio":0.0,"solo_commits":0,"solo_ratio":0.0,"fix_commits":1,"coupled_prod_count":5,"coupled_prod_files":[{"path":"src/model.rs","shared_commits":2,"coupling_ratio":1.0},{"path":"src/html.rs","shared_commits":2,"coupling_ratio":1.0},{"path":"src/score.rs","shared_commits":2,"coupling_ratio":1.0},{"path":"src/main.rs","shared_commits":2,"coupling_ratio":1.0},{"path":"src/report.rs","shared_commits":2,"coupling_ratio":1.0}],"score":47.0,"verdict":"[unit] co-changed across ~5 prod files — Frequent deletions or wide prod fan-in can indicate coupling to internals."}]}</script>
+<script>
+(function () {
+  const DATA = JSON.parse(document.getElementById("hot-potato-data").textContent);
+  const QUAD_META = {
+    hot_potato:             { label: "Hot Potato",      color: "#dc2626" },
+    unprotected_hot_potato: { label: "Unprotected Hot", color: "#dc2626" },
+    covered_hot_potato:     { label: "Covered Hot",     color: "#d97706" },
+    heating_up:             { label: "Heating Up",      color: "#ea580c" },
+    stable_complex:         { label: "Stable Complex",  color: "#2563eb" },
+    healthy:                { label: "Healthy",         color: "#94a3b8" }
+  };
+  const TRAJ_META = {
+    boiling_over:  { label: "Boiling Over", color: "#dc2626" },
+    early_warning: { label: "Early Warn",   color: "#d97706" },
+    cooling_down:  { label: "Cooling Down", color: "#15803d" },
+    chronic:       { label: "Chronic",      color: "#64748b" },
+    steady:        { label: "Steady",       color: "#94a3b8" }
+  };
+
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
+  function copyText(text, btn) {
+    const done = () => { const orig = btn.textContent; btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = orig; }, 1400); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, cb) {
+    const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); } catch (_) {}
+    document.body.removeChild(ta); cb();
+  }
+  function downloadJson(obj, filename) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a"); a.href = url; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  }
+
+  document.getElementById("repo-name").textContent = DATA.meta.repo;
+  document.getElementById("meta-row").innerHTML = [
+    `<span class="pill">branch:${esc(DATA.meta.branch)}</span>`,
+    `<span class="pill">commit:${esc(DATA.meta.commit)}</span>`,
+    `<span class="pill">window:${esc(DATA.meta.window)} / hl:${esc(DATA.meta.half_life)}</span>`,
+    `<span class="pill">commits:${DATA.meta.total_commits_analyzed}</span>`,
+    `<span class="pill">${esc(DATA.meta.date)}</span>`
+  ].join("");
+  if (DATA.meta.is_shallow) document.getElementById("shallow-banner").style.display = "block";
+  document.getElementById("btn-download-json").addEventListener("click", () => downloadJson(DATA, `hot-potato-${DATA.meta.repo}-${DATA.meta.date}.json`));
+
+  const s = DATA.summary;
+  const kpis = s.coverage_loaded ? [
+    { label: "Unprotected Hot", val: s.quadrants.unprotected_hot_potato, color: s.quadrants.unprotected_hot_potato > 0 ? "var(--crimson)" : "var(--ink)", sub: "Complex + churning + low coverage" },
+    { label: "Covered Hot", val: s.quadrants.covered_hot_potato, color: s.quadrants.covered_hot_potato > 0 ? "var(--amber)" : "var(--ink)", sub: "Well-tested — safe to refactor" },
+    { label: "Boiling / Cooling", val: `${s.boiling_over} / ${s.cooling_down}`, color: s.boiling_over > 0 ? "var(--crimson)" : "var(--green)", sub: `${s.early_warnings} early warning(s) · ΔC/Δt` },
+    { label: "Overall Coverage", val: s.overall_coverage_pct !== null ? `${s.overall_coverage_pct.toFixed(1)}%` : "n/a", color: "var(--ink)", sub: "Branch/line coverage overlay" },
+    { label: "Files / SLOC", val: s.total_files, color: "var(--ink)", sub: `${s.total_sloc.toLocaleString()} total SLOC` }
+  ] : [
+    { label: "Hot Potatoes", val: s.quadrants.hot_potato, color: s.quadrants.hot_potato > 0 ? "var(--crimson)" : "var(--ink)", sub: "High complexity × high velocity" },
+    { label: "Heating Up", val: s.quadrants.heating_up, color: "var(--orange)", sub: "Watch list before critical" },
+    { label: "Boiling / Cooling", val: `${s.boiling_over} / ${s.cooling_down}`, color: s.boiling_over > 0 ? "var(--crimson)" : "var(--green)", sub: `${s.early_warnings} early warning(s) · ΔC/Δt` },
+    { label: "Stable Complex", val: s.quadrants.stable_complex, color: "var(--blue)", sub: "Messy but quiet — leave alone" },
+    { label: "Files / SLOC", val: s.total_files, color: "var(--ink)", sub: `${s.total_sloc.toLocaleString()} SLOC · pass --coverage for risk split` }
+  ];
+  document.getElementById("kpi-grid").innerHTML = kpis.map(k => `
+    <div class="kpi">
+      <div class="kpi-label">${esc(k.label)}</div>
+      <div class="kpi-val" style="color:${k.color}">${esc(k.val)}</div>
+      <div class="kpi-sub">${esc(k.sub)}</div>
+    </div>
+  `).join("");
+
+  function renderSparklineSvg(series, traj) {
+    if (!series || series.length < 2) return '<span style="color:var(--ink-faint)">—</span>';
+    const w = 64, h = 20, pad = 2, vals = series.map(p => p.cognitive);
+    const min = Math.min(...vals), max = Math.max(...vals), span = max - min;
+    const pts = vals.map((v, i) => `${(pad + (i / (vals.length - 1)) * (w - 2 * pad)).toFixed(1)},${(span === 0 ? h / 2 : pad + (1 - (v - min) / span) * (h - 2 * pad)).toFixed(1)}`).join(" ");
+    const color = (TRAJ_META[traj] || TRAJ_META.steady).color;
+    const last = pts.split(" ").pop().split(",");
+    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="vertical-align:middle;"><polyline fill="none" stroke="${color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" points="${pts}" /><circle cx="${last[0]}" cy="${last[1]}" r="2.2" fill="${color}" /></svg>`;
+  }
+
+  function renderTrajectoryChartSvg(series, traj) {
+    if (!series || series.length < 2) return '<div class="empty">Single snapshot in window — no multi-commit trajectory yet.</div>';
+    const W = 560, H = 150, pad = { l: 42, r: 18, t: 16, b: 28 }, pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+    const vals = series.map(p => p.cognitive), min = Math.min(...vals, 0), max = Math.max(...vals, 1), span = Math.max(1, max - min);
+    const color = (TRAJ_META[traj] || TRAJ_META.steady).color;
+    const coords = series.map((p, i) => ({ x: pad.l + (i / (series.length - 1)) * pw, y: pad.t + (1 - (p.cognitive - min) / span) * ph, p }));
+    const poly = coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+    const area = `${pad.l},${H - pad.b} ${poly} ${(pad.l + pw).toFixed(1)},${H - pad.b}`;
+    let svg = `<svg class="traj-chart" viewBox="0 0 ${W} ${H}">`;
+    svg += `<line x1="${pad.l}" y1="${pad.t}" x2="${W - pad.r}" y2="${pad.t}" stroke="#e2e8f0" stroke-dasharray="3,3" />`;
+    svg += `<line x1="${pad.l}" y1="${H - pad.b}" x2="${W - pad.r}" y2="${H - pad.b}" stroke="#cbd5e1" />`;
+    svg += `<text x="${pad.l - 6}" y="${pad.t + 4}" text-anchor="end" fill="#64748b" font-size="10" font-family="monospace">${max}</text>`;
+    svg += `<text x="${pad.l - 6}" y="${H - pad.b + 3}" text-anchor="end" fill="#64748b" font-size="10" font-family="monospace">${min}</text>`;
+    svg += `<polygon points="${area}" fill="${color}" fill-opacity="0.10" />`;
+    svg += `<polyline fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${poly}" />`;
+    for (const c of coords) {
+      svg += `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.5" fill="${color}" stroke="#fff" stroke-width="1.2"><title>${esc(c.p.date)} (${esc(c.p.commit)}): cog=${c.p.cognitive}, sloc=${c.p.sloc}</title></circle>`;
+      svg += `<text x="${c.x.toFixed(1)}" y="${(c.y - 7).toFixed(1)}" text-anchor="middle" fill="#334155" font-size="10" font-family="monospace">${c.p.cognitive}</text>`;
+    }
+    svg += `<text x="${pad.l}" y="${H - 8}" text-anchor="start" fill="#64748b" font-size="10" font-family="monospace">${esc(series[0].date)} (${esc(series[0].commit)})</text>`;
+    svg += `<text x="${W - pad.r}" y="${H - 8}" text-anchor="end" fill="#64748b" font-size="10" font-family="monospace">${esc(series[series.length - 1].date)} (${esc(series[series.length - 1].commit)})</text>`;
+    return svg + `</svg>`;
+  }
+
+  let activeFilter = "all", searchQuery = "", sortKey = "score", sortDesc = true;
+  const byPath = new Map(DATA.files.map(f => [f.path, f]));
+
+  function renderLegend() {
+    const keys = s.coverage_loaded
+      ? ["unprotected_hot_potato", "covered_hot_potato", "heating_up", "stable_complex", "healthy"]
+      : ["hot_potato", "heating_up", "stable_complex", "healthy"];
+    const el = document.getElementById("scatter-legend");
+    el.innerHTML = keys.map(k => {
+      const m = QUAD_META[k];
+      return `<span class="legend-item" data-q="${k}" style="opacity:${activeFilter === "all" || activeFilter === k ? 1 : 0.4}"><span class="dot-swatch" style="background:${m.color}"></span>${m.label}</span>`;
+    }).join("");
+    el.querySelectorAll(".legend-item").forEach(i => i.addEventListener("click", () => { activeFilter = activeFilter === i.dataset.q ? "all" : i.dataset.q; renderAll(); }));
+  }
+
+  function renderScatter() {
+    const svg = document.getElementById("scatter-svg"), W = 1000, H = 410, pad = { l: 58, r: 24, t: 24, b: 44 };
+    const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+    const xOf = c => pad.l + c * pw, yOf = v => pad.t + (1 - v) * ph;
+    const parts = [
+      `<rect x="${xOf(0.5)}" y="${yOf(1)}" width="${pw * 0.5}" height="${ph * 0.5}" fill="#fef2f2" opacity="0.55" />`,
+      `<rect x="${xOf(0.65)}" y="${yOf(0.25)}" width="${pw * 0.35}" height="${ph * 0.25}" fill="#eff6ff" opacity="0.7" />`
+    ];
+    for (let g = 0; g <= 4; g++) {
+      const f = g / 4, x = xOf(f), y = yOf(f);
+      parts.push(`<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${H - pad.b}" stroke="#e2e8f0" stroke-dasharray="${g === 2 ? "4,4" : "none"}" />`);
+      parts.push(`<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="${g === 2 ? "4,4" : "none"}" />`);
+      parts.push(`<text x="${x}" y="${H - pad.b + 16}" text-anchor="middle" fill="#64748b" font-size="11" font-family="monospace">${Math.round(f * 100)}</text>`);
+      parts.push(`<text x="${pad.l - 10}" y="${y + 4}" text-anchor="end" fill="#64748b" font-size="11" font-family="monospace">${Math.round(f * 100)}</text>`);
+    }
+    parts.push(`<text x="${W - pad.r - 8}" y="${pad.t + 16}" text-anchor="end" fill="#b91c1c" font-size="11" font-weight="700">HOT POTATOES (REFACTOR PRIORITY)</text>`);
+    parts.push(`<text x="${W - pad.r - 8}" y="${H - pad.b - 10}" text-anchor="end" fill="#1d4ed8" font-size="11" font-weight="700">STABLE COMPLEX (LEAVE ALONE)</text>`);
+    parts.push(`<text x="${pad.l + pw / 2}" y="${H - 8}" text-anchor="middle" fill="#334155" font-size="12" font-weight="600">Normalized Complexity &rarr;</text>`);
+    parts.push(`<text x="16" y="${pad.t + ph / 2}" text-anchor="middle" fill="#334155" font-size="12" font-weight="600" transform="rotate(-90 16 ${pad.t + ph / 2})">Recency-Weighted Velocity &rarr;</text>`);
+
+    for (const f of [...DATA.files].sort((a, b) => a.score - b.score)) {
+      const q = f.quadrant;
+      const matches = (activeFilter === "all" || activeFilter === q || activeFilter === f.trajectory)
+        && (!searchQuery || f.path.toLowerCase().includes(searchQuery));
+      const r = Math.max(4.5, Math.min(16, Math.sqrt(Math.max(1, f.sloc)) * 0.55));
+      const color = (QUAD_META[q] || QUAD_META.healthy).color;
+      parts.push(`<circle class="scatter-dot" data-path="${esc(f.path)}" cx="${xOf(f.complexity_norm).toFixed(1)}" cy="${yOf(f.velocity_norm).toFixed(1)}" r="${r.toFixed(1)}" fill="${color}" fill-opacity="${matches ? (q === "healthy" ? 0.55 : 0.88) : 0.12}" stroke="#fff" stroke-width="1" />`);
+    }
+    svg.innerHTML = parts.join("");
+
+    const tooltip = document.getElementById("tooltip");
+    const move = e => { tooltip.style.left = Math.max(8, Math.min(window.innerWidth - 360, e.clientX + 14)) + "px"; tooltip.style.top = Math.max(8, Math.min(window.innerHeight - 170, e.clientY + 14)) + "px"; };
+    svg.querySelectorAll(".scatter-dot").forEach(dot => {
+      dot.addEventListener("mouseenter", e => {
+        const f = byPath.get(dot.dataset.path); if (!f) return;
+        tooltip.innerHTML = `
+          <div class="tt-path">${esc(f.path)}</div>
+          <div class="tt-row"><span>Hotspot Score</span><strong>${f.score.toFixed(1)}</strong></div>
+          <div class="tt-row"><span>Cognitive / Nest</span><strong>${f.cognitive} / d=${f.max_nesting}</strong></div>
+          <div class="tt-row"><span>Trajectory (ΔC)</span><strong>${f.trajectory} (${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta})</strong></div>
+          <div class="tt-row"><span>Commits / Coverage</span><strong>${f.commits} / ${f.coverage ? f.coverage.percent.toFixed(0) + "%" : "n/a"}</strong></div>
+        `;
+        tooltip.style.display = "block"; move(e);
+      });
+      dot.addEventListener("mousemove", move);
+      dot.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+      dot.addEventListener("click", () => { const f = byPath.get(dot.dataset.path); if (f) openDrawer(f); });
+    });
+  }
+
+  const FILTER_DEFS = s.coverage_loaded
+    ? [["all", "All"], ["unprotected_hot_potato", "Unprotected"], ["covered_hot_potato", "Covered Hot"], ["boiling_over", "Boiling Over"], ["early_warning", "Early Warn"], ["cooling_down", "Cooling Down"], ["heating_up", "Heating Up"], ["stable_complex", "Stable Complex"], ["healthy", "Healthy"]]
+    : [["all", "All"], ["hot_potato", "Hot Potatoes"], ["boiling_over", "Boiling Over"], ["early_warning", "Early Warn"], ["cooling_down", "Cooling Down"], ["heating_up", "Heating Up"], ["stable_complex", "Stable Complex"], ["healthy", "Healthy"]];
+  function renderFilters() {
+    const wrap = document.getElementById("quadrant-filters");
+    wrap.innerHTML = FILTER_DEFS.map(([k, l]) => `<button class="filter-pill ${activeFilter === k ? "active" : ""}" data-f="${k}">${l}</button>`).join("");
+    wrap.querySelectorAll(".filter-pill").forEach(b => b.addEventListener("click", () => { activeFilter = b.dataset.f; renderAll(); }));
+  }
+
+  function sortVal(f, k) {
+    switch (k) {
+      case "score": return f.score;
+      case "coverage": return f.coverage ? f.coverage.percent : -1;
+      case "test_co": return f.commits > 0 ? f.test_co_change_ratio : -1;
+      case "cognitive": return f.cognitive;
+      case "traj": return f.complexity_velocity;
+      case "nesting": return f.max_nesting;
+      case "velocity": return f.velocity;
+      case "sloc": return f.sloc;
+      default: return f.score;
+    }
+  }
+
+  function renderTable() {
+    const rows = DATA.files.filter(f => {
+      if (searchQuery && !f.path.toLowerCase().includes(searchQuery)) return false;
+      if (["boiling_over", "early_warning", "cooling_down"].includes(activeFilter)) return f.trajectory === activeFilter;
+      if (activeFilter !== "all" && f.quadrant !== activeFilter) return false;
+      return true;
+    }).sort((a, b) => sortDesc ? sortVal(b, sortKey) - sortVal(a, sortKey) : sortVal(a, sortKey) - sortVal(b, sortKey));
+
+    document.getElementById("table-count").textContent = `Showing ${rows.length} of ${DATA.files.length} files — click any row for Function X-Ray`;
+    const tbody = document.getElementById("files-tbody");
+    tbody.innerHTML = rows.map(f => {
+      const q = f.quadrant, qm = QUAD_META[q] || QUAD_META.healthy;
+      const traj = f.trajectory, tm = TRAJ_META[traj] || TRAJ_META.steady;
+      const dC = f.complexity_delta, dStr = (f.complexity_series || []).length >= 2 ? `${dC > 0 ? "+" : ""}${dC}` : "";
+      const shapeTag = f.shape === "deeply_nested" ? `nested(d=${f.max_nesting})` : f.shape === "flat_dispatcher" ? `flat(d=${f.max_nesting})` : `d=${f.max_nesting}`;
+      const testCoPct = f.commits > 0 ? Math.round((f.test_co_change_ratio || 0) * 100) : null;
+      const testCoColor = (f.commits >= 3 && (f.test_co_change_commits || 0) === 0) ? "var(--crimson)" : testCoPct >= 60 ? "var(--green)" : "var(--ink-muted)";
+      const testCoHtml = testCoPct !== null ? `<span style="color:${testCoColor};font-weight:${testCoPct === 0 && f.commits >= 3 ? 700 : 500}">${testCoPct}%</span> <span style="color:var(--ink-faint)">(${f.test_co_change_commits || 0}/${f.commits})</span>` : "—";
+      return `
+        <tr class="clickable" data-path="${esc(f.path)}">
+          <td class="mono" style="font-size:12px;">${esc(f.path)}</td>
+          <td><span class="badge b-${q}">${qm.label}</span></td>
+          <td class="right num" style="font-weight:700;">${f.score.toFixed(1)}</td>
+          <td class="right num">${f.coverage ? f.coverage.percent.toFixed(0) + "%" : "—"}</td>
+          <td class="right num">${testCoHtml}</td>
+          <td class="right num">${f.cognitive} <span style="color:var(--ink-faint)">(${f.max_fn_cognitive})</span></td>
+          <td class="right"><span class="spark-cell">${renderSparklineSvg(f.complexity_series, traj)}<span class="num" style="font-size:11px;color:${tm.color};font-weight:600;">${dStr}</span></span></td>
+          <td class="right"><span class="badge b-shape">${shapeTag}</span></td>
+          <td class="right num">${f.velocity.toFixed(1)} <span style="color:var(--ink-faint)">(${f.commits})</span></td>
+          <td class="right num">${f.sloc}</td>
+        </tr>
+      `;
+    }).join("");
+    tbody.querySelectorAll("tr.clickable").forEach(tr => tr.addEventListener("click", () => { const f = byPath.get(tr.dataset.path); if (f) openDrawer(f); }));
+  }
+
+  function whyRefactor(f) {
+    const topFn = (f.functions || []).find(fn => fn.cognitive > 0);
+    const fnLabel = topFn ? `${topFn.name} (L${topFn.start_line}-${topFn.end_line}, cog ${topFn.cognitive}, d=${topFn.max_nesting})` : null;
+    const trend = f.trajectory === "boiling_over" ? `getting harder on recent edits (ΔC ${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta})`
+      : f.trajectory === "early_warning" ? `gaining complexity quickly (ΔC ${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta})`
+      : f.trajectory === "cooling_down" ? `trending down (ΔC ${f.complexity_delta}) as refactoring lands`
+      : "with steady complexity";
+    const covStr = f.coverage ? `${f.coverage.percent.toFixed(0)}% ${f.coverage.kind} coverage` : "no recorded test coverage";
+
+    let title = "Why refactor?", tone = "tone-ok", text = "";
+    if (f.quadrant === "unprotected_hot_potato") {
+      title = "Why refactor — High payback, add tests first"; tone = "tone-danger";
+      text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}), with ${covStr}. Every edit here risks silent regressions. ${fnLabel ? `Wrap ${fnLabel} in characterization tests before splitting it.` : "Add characterization tests before restructuring."}`;
+    } else if (f.quadrant === "covered_hot_potato") {
+      title = "Why investigate — High priority with file coverage"; tone = "tone-safe";
+      text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}), with ${covStr}. ${fnLabel ? `Confirm existing test assertions exercise ${fnLabel}, then decompose nested branches.` : "Confirm existing test assertions cover the hot paths before restructuring."}`;
+    } else if (f.quadrant === "hot_potato") {
+      title = "Why refactor — Active maintenance tax"; tone = "tone-danger";
+      text = `Touched ${f.commits}× (${trend}), cognitive ${f.cognitive} (d=${f.max_nesting}). ${fnLabel ? `Simplifying ${fnLabel} pays back on every future edit.` : "Simplifying this file pays back on every future edit."} Pass --coverage to check test safety first.`;
+    } else if (f.quadrant === "heating_up") {
+      title = "Why refactor — Catch it early"; tone = "tone-watch";
+      text = `Not critical yet, but touched ${f.commits}× (${trend}, cognitive ${f.cognitive}). ${fnLabel ? `Cleaning up ${fnLabel} now is much cheaper than after it becomes a hot potato.` : "Cheaper to tighten now than after more branches pile on."}`;
+    } else if (f.quadrant === "stable_complex") {
+      title = "Why NOT refactor — Leave alone for now"; tone = "tone-skip";
+      text = `High complexity (${f.cognitive}), but barely touched (${f.commits} commit${f.commits === 1 ? "" : "s"}). Rewriting quiet, working code adds risk without velocity payback.`;
+    } else {
+      title = "No refactoring needed"; tone = "tone-ok";
+      text = `Manageable complexity (${f.cognitive}) and low churn (${f.commits} commit${f.commits === 1 ? "" : "s"}). Focus effort on the top-right quadrant instead.`;
+    }
+    if (f.shape === "flat_dispatcher" && f.quadrant !== "healthy") {
+      text += " Note: mostly flat dispatch (low nesting), so it is easier to follow than deeply nested logic of the same score.";
+    }
+    if (f.commits >= 3 && (f.test_co_change_commits || 0) === 0) {
+      text += ` Zero test files changed across all ${f.commits} commits — edits are landing without accompanying test updates.`;
+    } else if (f.commits >= 3 && (f.test_co_change_ratio || 0) >= 0.6) {
+      text += ` Tests co-changed in ${f.test_co_change_commits}/${f.commits} commits (${Math.round(f.test_co_change_ratio * 100)}%).`;
+    }
+    const topCoupled = (f.coupled_files || []).find(c => c.coupling_ratio >= 0.6);
+    if (topCoupled) {
+      text += ` Frequently changes with ${topCoupled.path} (${Math.round(topCoupled.coupling_ratio * 100)}% co-change) — consider clarifying the boundary between them.`;
+    }
+    return { title, tone, text };
+  }
+
+  function buildAgentBrief(f) {
+    const why = whyRefactor(f);
+    const topFns = (f.functions || []).slice(0, 5)
+      .map(fn => `- \`${fn.name}\` (L${fn.start_line}-L${fn.end_line}): cog=${fn.cognitive}, cyc=${fn.cyclomatic}, nest=d${fn.max_nesting}, commits=${fn.commits}`).join("\n");
+    const goal = f.quadrant === "stable_complex" || f.quadrant === "healthy"
+      ? "No proactive refactoring recommended — leave alone unless you are already changing behavior here."
+      : f.quadrant === "unprotected_hot_potato"
+        ? "1. Add characterization tests around the top churning function first.\n2. Decompose deeply nested control flow into focused helpers.\n3. Verify complexity decreased with `hot-potato check` and keep behavior identical."
+        : "1. Verify existing test assertions cover the top churning function.\n2. Extract focused helpers to reduce nesting depth.\n3. Verify complexity decreased with `hot-potato check` and keep all tests green.";
+    return [
+      `# Refactor Brief: \`${f.path}\``,
+      `- **Why:** ${why.text}`,
+      `- **Quadrant:** \`${f.quadrant}\` (Score **${f.score.toFixed(1)}**, Trajectory \`${f.trajectory}\` ΔC ${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta})`,
+      `- **Complexity:** cognitive ${f.cognitive} (max fn ${f.max_fn_cognitive}), max nesting d=${f.max_nesting} (${f.shape})`,
+      `- **Velocity:** ${f.commits} commits (weighted ${f.velocity.toFixed(2)}), ${Math.round(f.bug_fix_ratio * 100)}% bug-fix, ${f.test_co_change_commits || 0}/${f.commits} commits updated tests (${Math.round((f.test_co_change_ratio || 0) * 100)}%)`,
+      `- **Coverage:** ${f.coverage ? f.coverage.percent.toFixed(1) + "% (" + f.coverage.kind + ")" : "none"}`,
+      topFns ? `\n## Top Functions\n${topFns}` : "",
+      `\n## Goal\n${goal}`
+    ].filter(Boolean).join("\n");
+  }
+
+  function openDrawer(f) {
+    const q = f.quadrant, qm = QUAD_META[q] || QUAD_META.healthy;
+    const traj = f.trajectory, tm = TRAJ_META[traj] || TRAJ_META.steady;
+    const why = whyRefactor(f);
+    document.getElementById("drawer-path").textContent = f.path;
+    document.getElementById("drawer-badges").innerHTML = `
+      <span class="badge b-${q}">${qm.label}</span>
+      <span class="badge b-${traj}">${tm.label}</span>
+      <span class="badge b-shape">${esc(f.language)}</span>
+      <span class="badge b-shape">${esc(f.shape)} d=${f.max_nesting}</span>
+    `;
+    const fnsHtml = f.functions.length ? `
+      <table><thead><tr><th>Function</th><th>Lines</th><th class="right">Cog</th><th class="right">Cyc</th><th class="right">Nest</th><th class="right">Cmts</th><th class="right">Score</th></tr></thead>
+      <tbody>${f.functions.slice(0, 15).map(fn => `<tr><td class="mono" style="font-size:12px;">${esc(fn.name)}</td><td class="num" style="font-size:11px;color:var(--ink-faint);">L${fn.start_line}-${fn.end_line}</td><td class="right num" style="font-weight:700;">${fn.cognitive}</td><td class="right num">${fn.cyclomatic}</td><td class="right num">${fn.max_nesting}</td><td class="right num">${fn.commits}</td><td class="right num">${fn.score.toFixed(1)}</td></tr>`).join("")}</tbody></table>
+    ` : '<div class="empty">No function breakdown available.</div>';
+    const coupledTestsHtml = (f.coupled_tests || []).length
+      ? `<ul style="padding-left:18px;margin:0;">${f.coupled_tests.map(c => `<li style="margin-bottom:4px;"><span class="mono" style="font-size:12px;">${esc(c.path)}</span> — ${Math.round(c.coupling_ratio * 100)}% co-change (${c.shared_commits} commit${c.shared_commits === 1 ? "" : "s"})</li>`).join("")}</ul>`
+      : `<div class="empty">${f.commits > 0 ? "No test files changed alongside this file in the window." : "No commits in window."}</div>`;
+    const coupledHtml = f.coupled_files.length ? `<ul style="padding-left:18px;margin:0;">${f.coupled_files.map(c => `<li style="margin-bottom:4px;"><span class="mono" style="font-size:12px;">${esc(c.path)}</span> — ${Math.round(c.coupling_ratio * 100)}% co-change (${c.shared_commits} commits)</li>`).join("")}</ul>` : '<div class="empty">No strongly coupled source files.</div>';
+    const testCoPct = f.commits > 0 ? `${Math.round((f.test_co_change_ratio || 0) * 100)}% (${f.test_co_change_commits || 0}/${f.commits})` : "n/a";
+    const testCoTone = (f.commits >= 3 && (f.test_co_change_commits || 0) === 0) ? "var(--crimson)" : "var(--ink)";
+
+    document.getElementById("drawer-body").innerHTML = `
+      <div class="why-box ${why.tone}">
+        <div class="why-title">${esc(why.title)}</div>
+        <div>${esc(why.text)}</div>
+      </div>
+      <div class="drawer-actions">
+        <button class="btn btn-primary" id="btn-copy-brief">Copy Agent Refactor Brief</button>
+        <button class="btn" id="btn-dl-file-json">Download File JSON</button>
+      </div>
+      <div class="drawer-metrics">
+        <div class="dm"><div class="dm-l">Hotspot Score</div><div class="dm-v">${f.score.toFixed(1)}</div></div>
+        <div class="dm"><div class="dm-l">ΔC / v_C (30d)</div><div class="dm-v" style="color:${tm.color}">${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta} <span style="font-size:11px;">(${f.complexity_velocity.toFixed(1)})</span></div></div>
+        <div class="dm"><div class="dm-l">Test Co-Change</div><div class="dm-v" style="color:${testCoTone};font-size:14px;">${testCoPct}</div></div>
+        <div class="dm"><div class="dm-l">Coverage</div><div class="dm-v">${f.coverage ? f.coverage.percent.toFixed(1) + "%" : "n/a"}</div></div>
+        <div class="dm"><div class="dm-l">Cognitive</div><div class="dm-v">${f.cognitive}</div></div>
+        <div class="dm"><div class="dm-l">Max Nesting</div><div class="dm-v">d=${f.max_nesting}</div></div>
+        <div class="dm"><div class="dm-l">Commits</div><div class="dm-v">${f.commits}</div></div>
+        <div class="dm"><div class="dm-l">SLOC</div><div class="dm-v">${f.sloc}</div></div>
+      </div>
+      <h3>Complexity Trajectory Over Window</h3>
+      ${renderTrajectoryChartSvg(f.complexity_series, traj)}
+      <h3>Function X-Ray</h3>
+      ${fnsHtml}
+      <h3>Co-Changed Test Files</h3>
+      ${coupledTestsHtml}
+      <h3>Temporally Coupled Source Files</h3>
+      ${coupledHtml}
+    `;
+    document.getElementById("btn-copy-brief").addEventListener("click", function () { copyText(buildAgentBrief(f), this); });
+    document.getElementById("btn-dl-file-json").addEventListener("click", () => downloadJson(f, `hot-potato-${f.path.replace(/[^a-zA-Z0-9._-]/g, "_")}.json`));
+    document.getElementById("drawer-backdrop").classList.add("open");
+    document.getElementById("drawer").classList.add("open");
+    document.getElementById("drawer").setAttribute("aria-hidden", "false");
+  }
+
+  const closeDrawer = () => { document.getElementById("drawer-backdrop").classList.remove("open"); document.getElementById("drawer").classList.remove("open"); document.getElementById("drawer").setAttribute("aria-hidden", "true"); };
+  document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+  document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+  document.getElementById("search-box").addEventListener("input", e => { searchQuery = e.target.value.trim().toLowerCase(); renderScatter(); renderTable(); });
+  document.querySelectorAll("th.sortable").forEach(th => th.addEventListener("click", () => { const k = th.dataset.sort; if (sortKey === k) sortDesc = !sortDesc; else { sortKey = k; sortDesc = true; } renderTable(); }));
+
+  let activeTestGroup = "all";
+  function renderTestWatch() {
+    const tests = DATA.test_hotspots || [];
+    const card = document.getElementById("test-watch-card");
+    if (!tests.length) { card.style.display = "none"; return; }
+    card.style.display = "block";
+    const groups = ["all", ...Array.from(new Set(tests.map(t => t.group)))];
+    const fw = document.getElementById("test-group-filters");
+    fw.innerHTML = groups.map(g => `<button class="filter-pill ${activeTestGroup === g ? "active" : ""}" data-g="${esc(g)}">${g === "all" ? `All (${tests.length})` : esc(g)}</button>`).join("");
+    fw.querySelectorAll(".filter-pill").forEach(b => b.addEventListener("click", () => { activeTestGroup = b.dataset.g; renderTestWatch(); }));
+
+    const rows = tests.filter(t => activeTestGroup === "all" || t.group === activeTestGroup);
+    document.getElementById("test-hotspots-tbody").innerHTML = rows.map(t => {
+      const rwPct = Math.round((t.rewrite_ratio || 0) * 100);
+      const rwColor = rwPct >= 35 ? "var(--crimson)" : rwPct >= 20 ? "var(--amber)" : "var(--ink-muted)";
+      const soloColor = t.solo_commits >= 2 ? "var(--crimson)" : t.solo_commits > 0 ? "var(--amber)" : "var(--ink-muted)";
+      return `
+        <tr>
+          <td class="mono" style="font-size:12px;">${esc(t.path)}</td>
+          <td><span class="badge b-grav-${esc(t.gravity)}">${esc(t.group)} · ${esc(t.gravity)}</span></td>
+          <td class="right num" style="font-weight:700;">${t.score.toFixed(1)}</td>
+          <td class="right num">${t.commits}</td>
+          <td class="right num" style="color:${rwColor};font-weight:${rwPct >= 35 ? 700 : 500};">${rwPct}%</td>
+          <td class="right num" style="color:${soloColor};font-weight:${t.solo_commits >= 2 ? 700 : 500};">${t.solo_commits}/${t.commits}</td>
+          <td class="right num">${t.coupled_prod_count}</td>
+          <td class="right num">${t.cognitive} <span style="color:var(--ink-faint)">(d=${t.max_nesting})</span></td>
+          <td style="font-size:12px;color:var(--ink-muted);max-width:360px;">${esc(t.verdict)}</td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  function renderAll() { renderLegend(); renderFilters(); renderScatter(); renderTable(); renderTestWatch(); }
+  renderAll();
+})();
+</script>
+</body>
+</html>
