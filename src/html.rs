@@ -181,6 +181,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
             <th>Quadrant</th>
             <th class="right sortable" data-sort="score">Score</th>
             <th class="right sortable" data-sort="coverage">Coverage</th>
+            <th class="right sortable" data-sort="test_co">Test Δ</th>
             <th class="right sortable" data-sort="cognitive">Cog (Max)</th>
             <th class="right sortable" data-sort="traj">Trajectory (ΔC)</th>
             <th class="right sortable" data-sort="nesting">Max Nest</th>
@@ -389,6 +390,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     switch (k) {
       case "score": return f.score;
       case "coverage": return f.coverage ? f.coverage.percent : -1;
+      case "test_co": return f.commits > 0 ? f.test_co_change_ratio : -1;
       case "cognitive": return f.cognitive;
       case "traj": return f.complexity_velocity;
       case "nesting": return f.max_nesting;
@@ -413,12 +415,16 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
       const traj = f.trajectory, tm = TRAJ_META[traj] || TRAJ_META.steady;
       const dC = f.complexity_delta, dStr = (f.complexity_series || []).length >= 2 ? `${dC > 0 ? "+" : ""}${dC}` : "";
       const shapeTag = f.shape === "deeply_nested" ? `nested(d=${f.max_nesting})` : f.shape === "flat_dispatcher" ? `flat(d=${f.max_nesting})` : `d=${f.max_nesting}`;
+      const testCoPct = f.commits > 0 ? Math.round((f.test_co_change_ratio || 0) * 100) : null;
+      const testCoColor = (f.commits >= 3 && (f.test_co_change_commits || 0) === 0) ? "var(--crimson)" : testCoPct >= 60 ? "var(--green)" : "var(--ink-muted)";
+      const testCoHtml = testCoPct !== null ? `<span style="color:${testCoColor};font-weight:${testCoPct === 0 && f.commits >= 3 ? 700 : 500}">${testCoPct}%</span> <span style="color:var(--ink-faint)">(${f.test_co_change_commits || 0}/${f.commits})</span>` : "—";
       return `
         <tr class="clickable" data-path="${esc(f.path)}">
           <td class="mono" style="font-size:12px;">${esc(f.path)}</td>
           <td><span class="badge b-${q}">${qm.label}</span></td>
           <td class="right num" style="font-weight:700;">${f.score.toFixed(1)}</td>
           <td class="right num">${f.coverage ? f.coverage.percent.toFixed(0) + "%" : "—"}</td>
+          <td class="right num">${testCoHtml}</td>
           <td class="right num">${f.cognitive} <span style="color:var(--ink-faint)">(${f.max_fn_cognitive})</span></td>
           <td class="right"><span class="spark-cell">${renderSparklineSvg(f.complexity_series, traj)}<span class="num" style="font-size:11px;color:${tm.color};font-weight:600;">${dStr}</span></span></td>
           <td class="right"><span class="badge b-shape">${shapeTag}</span></td>
@@ -462,6 +468,11 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     if (f.shape === "flat_dispatcher" && f.quadrant !== "healthy") {
       text += " Note: mostly flat dispatch (low nesting), so it is easier to follow than deeply nested logic of the same score.";
     }
+    if (f.commits >= 3 && (f.test_co_change_commits || 0) === 0) {
+      text += ` Zero test files changed across all ${f.commits} commits — edits are landing without accompanying test updates.`;
+    } else if (f.commits >= 3 && (f.test_co_change_ratio || 0) >= 0.6) {
+      text += ` Tests co-changed in ${f.test_co_change_commits}/${f.commits} commits (${Math.round(f.test_co_change_ratio * 100)}%).`;
+    }
     const topCoupled = (f.coupled_files || []).find(c => c.coupling_ratio >= 0.6);
     if (topCoupled) {
       text += ` Frequently changes with ${topCoupled.path} (${Math.round(topCoupled.coupling_ratio * 100)}% co-change) — consider clarifying the boundary between them.`;
@@ -478,7 +489,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
       `- **Why:** ${why.text}`,
       `- **Quadrant:** \`${f.quadrant}\` (Score **${f.score.toFixed(1)}**, Trajectory \`${f.trajectory}\` ΔC ${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta})`,
       `- **Complexity:** cognitive ${f.cognitive} (max fn ${f.max_fn_cognitive}), max nesting d=${f.max_nesting} (${f.shape})`,
-      `- **Velocity:** ${f.commits} commits (weighted ${f.velocity.toFixed(2)}), ${Math.round(f.bug_fix_ratio * 100)}% bug-fix`,
+      `- **Velocity:** ${f.commits} commits (weighted ${f.velocity.toFixed(2)}), ${Math.round(f.bug_fix_ratio * 100)}% bug-fix, ${f.test_co_change_commits || 0}/${f.commits} commits updated tests (${Math.round((f.test_co_change_ratio || 0) * 100)}%)`,
       `- **Coverage:** ${f.coverage ? f.coverage.percent.toFixed(1) + "% (" + f.coverage.kind + ")" : "none"}`,
       topFns ? `\n## Top Functions\n${topFns}` : "",
       `\n## Goal\n${f.quadrant === "unprotected_hot_potato" ? "1. Add characterization tests first.\n2. Decompose nested control flow into cohesive helpers.\n3. Confirm Cooldown Win with `hot-potato check`." : "1. Extract pure helpers to reduce nesting <= d3.\n2. Keep existing tests green and confirm Cooldown Win with `hot-potato check`."}`
@@ -500,7 +511,12 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
       <table><thead><tr><th>Function</th><th>Lines</th><th class="right">Cog</th><th class="right">Cyc</th><th class="right">Nest</th><th class="right">Cmts</th><th class="right">Score</th></tr></thead>
       <tbody>${f.functions.slice(0, 15).map(fn => `<tr><td class="mono" style="font-size:12px;">${esc(fn.name)}</td><td class="num" style="font-size:11px;color:var(--ink-faint);">L${fn.start_line}-${fn.end_line}</td><td class="right num" style="font-weight:700;">${fn.cognitive}</td><td class="right num">${fn.cyclomatic}</td><td class="right num">${fn.max_nesting}</td><td class="right num">${fn.commits}</td><td class="right num">${fn.score.toFixed(1)}</td></tr>`).join("")}</tbody></table>
     ` : '<div class="empty">No function breakdown available.</div>';
-    const coupledHtml = f.coupled_files.length ? `<ul style="padding-left:18px;margin:0;">${f.coupled_files.map(c => `<li style="margin-bottom:4px;"><span class="mono" style="font-size:12px;">${esc(c.path)}</span> — ${Math.round(c.coupling_ratio * 100)}% co-change (${c.shared_commits} commits)</li>`).join("")}</ul>` : '<div class="empty">No strongly coupled files.</div>';
+    const coupledTestsHtml = (f.coupled_tests || []).length
+      ? `<ul style="padding-left:18px;margin:0;">${f.coupled_tests.map(c => `<li style="margin-bottom:4px;"><span class="mono" style="font-size:12px;">${esc(c.path)}</span> — ${Math.round(c.coupling_ratio * 100)}% co-change (${c.shared_commits} commit${c.shared_commits === 1 ? "" : "s"})</li>`).join("")}</ul>`
+      : `<div class="empty">${f.commits > 0 ? "No test files changed alongside this file in the window." : "No commits in window."}</div>`;
+    const coupledHtml = f.coupled_files.length ? `<ul style="padding-left:18px;margin:0;">${f.coupled_files.map(c => `<li style="margin-bottom:4px;"><span class="mono" style="font-size:12px;">${esc(c.path)}</span> — ${Math.round(c.coupling_ratio * 100)}% co-change (${c.shared_commits} commits)</li>`).join("")}</ul>` : '<div class="empty">No strongly coupled source files.</div>';
+    const testCoPct = f.commits > 0 ? `${Math.round((f.test_co_change_ratio || 0) * 100)}% (${f.test_co_change_commits || 0}/${f.commits})` : "n/a";
+    const testCoTone = (f.commits >= 3 && (f.test_co_change_commits || 0) === 0) ? "var(--crimson)" : "var(--ink)";
 
     document.getElementById("drawer-body").innerHTML = `
       <div class="why-box ${why.tone}">
@@ -514,7 +530,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
       <div class="drawer-metrics">
         <div class="dm"><div class="dm-l">Hotspot Score</div><div class="dm-v">${f.score.toFixed(1)}</div></div>
         <div class="dm"><div class="dm-l">ΔC / v_C (30d)</div><div class="dm-v" style="color:${tm.color}">${f.complexity_delta >= 0 ? "+" : ""}${f.complexity_delta} <span style="font-size:11px;">(${f.complexity_velocity.toFixed(1)})</span></div></div>
-        <div class="dm"><div class="dm-l">Drift / Commit</div><div class="dm-v">${f.complexity_drift_per_commit >= 0 ? "+" : ""}${f.complexity_drift_per_commit.toFixed(2)}</div></div>
+        <div class="dm"><div class="dm-l">Test Co-Change</div><div class="dm-v" style="color:${testCoTone};font-size:14px;">${testCoPct}</div></div>
         <div class="dm"><div class="dm-l">Coverage</div><div class="dm-v">${f.coverage ? f.coverage.percent.toFixed(1) + "%" : "n/a"}</div></div>
         <div class="dm"><div class="dm-l">Cognitive</div><div class="dm-v">${f.cognitive}</div></div>
         <div class="dm"><div class="dm-l">Max Nesting</div><div class="dm-v">d=${f.max_nesting}</div></div>
@@ -525,7 +541,9 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
       ${renderTrajectoryChartSvg(f.complexity_series, traj)}
       <h3>Function X-Ray</h3>
       ${fnsHtml}
-      <h3>Temporally Coupled Files</h3>
+      <h3>Co-Changed Test Files</h3>
+      ${coupledTestsHtml}
+      <h3>Temporally Coupled Source Files</h3>
       ${coupledHtml}
     `;
     document.getElementById("btn-copy-brief").addEventListener("click", function () { copyText(buildAgentBrief(f), this); });

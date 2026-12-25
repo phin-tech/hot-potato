@@ -182,6 +182,8 @@ pub struct FileVelocity {
     pub authors: Vec<String>,
     pub bug_fix_commits: u32,
     pub bug_fix_ratio: f64,
+    pub test_co_change_commits: u32,
+    pub test_co_change_ratio: f64,
     pub last_commit_ts: i64,
 }
 
@@ -255,6 +257,8 @@ pub struct FileHotspot {
     pub authors: Vec<String>,
     pub bug_fix_commits: u32,
     pub bug_fix_ratio: f64,
+    pub test_co_change_commits: u32,
+    pub test_co_change_ratio: f64,
     pub last_touched: Option<String>,
     pub coverage: Option<CoverageInfo>,
     pub complexity_norm: f64,
@@ -270,6 +274,7 @@ pub struct FileHotspot {
     pub complexity_series: Vec<ComplexityPoint>,
     pub functions: Vec<FunctionHotspot>,
     pub coupled_files: Vec<CoupledFile>,
+    pub coupled_tests: Vec<CoupledFile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -355,6 +360,7 @@ pub struct CheckResult {
     pub passed: bool,
     pub fail_reason: Option<String>,
     pub allow_bypass: bool,
+    pub pr_touched_tests: bool,
     pub files: Vec<FileCheckResult>,
 }
 
@@ -362,4 +368,5 @@ pub struct CheckResult {
 pub struct ExplainResult {
     pub hotspot: FileHotspot,
     pub coupled_files: Vec<CoupledFile>,
+    pub coupled_tests: Vec<CoupledFile>,
 }

@@ -287,11 +287,14 @@ fn run() -> Result<ExitCode> {
                 }
             }
 
-            let coupled_files =
-                git::temporal_coupling(&norm_file, &velocity_report.commit_files, 10);
+            let (coupled_files, coupled_tests) =
+                git::temporal_coupling_split(&norm_file, &velocity_report.commit_files, 10);
+            hotspot.coupled_files = coupled_files.clone();
+            hotspot.coupled_tests = coupled_tests.clone();
             let exp = ExplainResult {
                 hotspot,
                 coupled_files,
+                coupled_tests,
             };
 
             let rendered = match format {
@@ -363,7 +366,10 @@ fn execute_scan(
         }
 
         for h in hotspots.iter_mut().take(enrich_top_n) {
-            h.coupled_files = git::temporal_coupling(&h.path, &velocity_report.commit_files, 5);
+            let (prod_coupled, test_coupled) =
+                git::temporal_coupling_split(&h.path, &velocity_report.commit_files, 5);
+            h.coupled_files = prod_coupled;
+            h.coupled_tests = test_coupled;
         }
     }
 

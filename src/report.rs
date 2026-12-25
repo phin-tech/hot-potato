@@ -68,7 +68,7 @@ pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
         return out;
     }
 
-    let col = if has_cov { "COV%" } else { "FIX%" };
+    let col = if has_cov { "COV%" } else { "TST%" };
     let _ = writeln!(
         out,
         "{:<13} {:>5}  {:>5}  {:>4}  {:>5}  {:>5}  FILE",
@@ -95,6 +95,9 @@ pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
                 tags.push_str(&format!(" [{spark}]"));
             }
         }
+        if has_cov && h.commits >= 3 && h.test_co_change_commits == 0 {
+            tags.push_str(" [0% test Δ]");
+        }
 
         let status = format!("{} {}", h.quadrant.emoji(), h.quadrant.label());
         let metric_col = if has_cov {
@@ -102,8 +105,10 @@ pub fn render_scan_table(scan: &ScanResult, top: usize) -> String {
                 .as_ref()
                 .map(|c| format!("{:>4.0}%", c.percent))
                 .unwrap_or_else(|| "   — ".into())
+        } else if h.commits > 0 {
+            format!("{:>4.0}%", h.test_co_change_ratio * 100.0)
         } else {
-            format!("{:>4.0}%", h.bug_fix_ratio * 100.0)
+            "   — ".into()
         };
         let _ = writeln!(
             out,
@@ -179,9 +184,9 @@ pub fn render_scan_markdown(scan: &ScanResult, top: usize) -> String {
 
     let _ = writeln!(
         out,
-        "| Status | Score | File | Worst Function | Cog / Shape | Trajectory (ΔC) | Commits | Cov |"
+        "| Status | Score | File | Worst Function | Cog / Shape | Trajectory (ΔC) | Commits | Test Δ | Cov |"
     );
-    let _ = writeln!(out, "| :--- | ---: | :--- | :--- | :--- | :--- | ---: | ---: |");
+    let _ = writeln!(out, "| :--- | ---: | :--- | :--- | :--- | :--- | ---: | ---: | ---: |");
 
     for h in scan.files.iter().take(top) {
         let worst = h
@@ -192,6 +197,11 @@ pub fn render_scan_markdown(scan: &ScanResult, top: usize) -> String {
         let spark = render_unicode_sparkline(&h.complexity_series);
         let traj = if h.complexity_series.len() >= 2 {
             format!("{} {:+} `{}`", h.trajectory.emoji(), h.complexity_delta, spark)
+        } else {
+            "—".into()
+        };
+        let test_delta = if h.commits > 0 {
+            format!("{}/{} ({:.0}%)", h.test_co_change_commits, h.commits, h.test_co_change_ratio * 100.0)
         } else {
             "—".into()
         };
@@ -208,7 +218,7 @@ pub fn render_scan_markdown(scan: &ScanResult, top: usize) -> String {
             .unwrap_or_else(|| "—".into());
         let _ = writeln!(
             out,
-            "| {} {} | **{:.1}** | `{}` | {} | {} `{}` | {} | {} | {} |",
+            "| {} {} | **{:.1}** | `{}` | {} | {} `{}` | {} | {} | {} | {} |",
             h.quadrant.emoji(),
             h.quadrant.label(),
             h.score,
@@ -218,6 +228,7 @@ pub fn render_scan_markdown(scan: &ScanResult, top: usize) -> String {
             h.shape.tag(h.max_nesting),
             traj,
             h.commits,
+            test_delta,
             cov
         );
     }
@@ -274,6 +285,15 @@ pub fn render_check_table(check: &CheckResult) -> String {
         );
         return out;
     }
+    let touched_hotspot = notable
+        .iter()
+        .any(|f| matches!(f.kind, FileCheckKind::Regression | FileCheckKind::TouchedHotspot));
+    if touched_hotspot && !check.pr_touched_tests {
+        let _ = writeln!(
+            out,
+            "⚠️  No test files were modified in this diff alongside hotspot changes.\n"
+        );
+    }
 
     for f in notable {
         let badge = match f.kind {
@@ -321,6 +341,16 @@ pub fn render_check_markdown(check: &CheckResult) -> String {
     }
     if let Some(reason) = &check.fail_reason {
         let _ = writeln!(out, "> ❌ **Gate failed:** {reason}\n");
+    }
+    let touched_hotspot = check
+        .files
+        .iter()
+        .any(|f| matches!(f.kind, FileCheckKind::Regression | FileCheckKind::TouchedHotspot));
+    if touched_hotspot && !check.pr_touched_tests {
+        let _ = writeln!(
+            out,
+            "> ⚠️ **No test files were updated in this PR** alongside hotspot changes.\n"
+        );
     }
 
     let groups: [(&str, FileCheckKind); 3] = [
@@ -402,19 +432,24 @@ pub fn render_explain_table(exp: &ExplainResult) -> String {
         .unwrap_or_else(|| "n/a".into());
     let _ = writeln!(
         out,
-        "   Commits: {}  |  Velocity: {:.2}  |  Bug-Fix: {}/{} ({:.0}%)  |  Coverage: {}  |  Authors: {}",
+        "   Commits: {}  |  Velocity: {:.2}  |  Test Co-Change: {}/{} ({:.0}%)  |  Bug-Fix: {}/{} ({:.0}%)  |  Coverage: {}",
         h.commits,
         h.velocity,
+        h.test_co_change_commits,
+        h.commits,
+        h.test_co_change_ratio * 100.0,
         h.bug_fix_commits,
         h.commits,
         h.bug_fix_ratio * 100.0,
-        cov,
-        if h.authors.is_empty() {
-            "none".into()
-        } else {
-            h.authors.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
-        }
+        cov
     );
+    if !h.authors.is_empty() {
+        let _ = writeln!(
+            out,
+            "   Authors: {}",
+            h.authors.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+        );
+    }
     if h.complexity_series.len() >= 2 {
         let spark = render_unicode_sparkline(&h.complexity_series);
         let pct = h
@@ -458,8 +493,26 @@ pub fn render_explain_table(exp: &ExplainResult) -> String {
         }
     }
 
+    if !exp.coupled_tests.is_empty() {
+        let _ = writeln!(out, "\nCo-Changed Test Files:");
+        for c in &exp.coupled_tests {
+            let _ = writeln!(
+                out,
+                "  • {}  ({} shared commit(s), {:.0}% co-change)",
+                c.path,
+                c.shared_commits,
+                c.coupling_ratio * 100.0
+            );
+        }
+    } else if h.commits > 0 {
+        let _ = writeln!(
+            out,
+            "\nCo-Changed Test Files:\n  None — no test files changed alongside this file in the window."
+        );
+    }
+
     if !exp.coupled_files.is_empty() {
-        let _ = writeln!(out, "\nTemporally Coupled Files:");
+        let _ = writeln!(out, "\nTemporally Coupled Source Files:");
         for c in &exp.coupled_files {
             let _ = writeln!(
                 out,
@@ -551,6 +604,19 @@ pub fn why_refactor(h: &FileHotspot) -> String {
 
     if h.shape == crate::model::ComplexityShape::FlatDispatcher && h.quadrant != Quadrant::Healthy {
         msg.push_str(" Note: mostly flat dispatch (low nesting), so it is easier to read than deeply nested state machines of the same score.");
+    }
+    if h.commits >= 3 && h.test_co_change_commits == 0 {
+        msg.push_str(&format!(
+            " Zero test files changed across all {} commits — changes are landing without accompanying test updates.",
+            h.commits
+        ));
+    } else if h.commits >= 3 && h.test_co_change_ratio >= 0.6 {
+        msg.push_str(&format!(
+            " Tests co-changed in {}/{} commits ({:.0}%).",
+            h.test_co_change_commits,
+            h.commits,
+            h.test_co_change_ratio * 100.0
+        ));
     }
     if let Some(c) = h.coupled_files.first().filter(|c| c.coupling_ratio >= 0.6) {
         msg.push_str(&format!(

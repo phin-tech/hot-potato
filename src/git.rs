@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::config::Config;
+use crate::config::{Config, is_test_file};
 use crate::model::{CoupledFile, FileVelocity, FunctionMetrics, FunctionVelocity};
 
 const COMMIT_PREFIX: &str = "HP_COMMIT\x1f";
@@ -275,6 +275,7 @@ pub fn collect_velocity(repo_root: &Path, cfg: &Config, now_ts: i64) -> Result<V
             base_weight
         };
         let is_fix = is_bug_fix_subject(&commit.subject);
+        let commit_has_test = commit.changes.iter().any(|(p, _, _)| is_test_file(p));
 
         let mut seen_in_commit = HashSet::new();
         let mut c_paths = Vec::with_capacity(commit.changes.len());
@@ -301,6 +302,9 @@ pub fn collect_velocity(repo_root: &Path, cfg: &Config, now_ts: i64) -> Result<V
             entry.lines_deleted += deleted;
             if is_fix {
                 entry.bug_fix_commits += 1;
+            }
+            if commit_has_test && !is_test_file(&path) {
+                entry.test_co_change_commits += 1;
             }
             if commit.ts > entry.last_commit_ts {
                 entry.last_commit_ts = commit.ts;
@@ -411,6 +415,7 @@ pub fn collect_velocity(repo_root: &Path, cfg: &Config, now_ts: i64) -> Result<V
         }
         if fv.commits > 0 {
             fv.bug_fix_ratio = fv.bug_fix_commits as f64 / fv.commits as f64;
+            fv.test_co_change_ratio = fv.test_co_change_commits as f64 / fv.commits as f64;
         }
     }
 
@@ -802,46 +807,55 @@ pub fn sample_file_history(
     sampled
 }
 
-pub fn temporal_coupling(
+pub fn temporal_coupling_split(
     target: &str,
     commit_files: &[Vec<String>],
     top_n: usize,
-) -> Vec<CoupledFile> {
+) -> (Vec<CoupledFile>, Vec<CoupledFile>) {
     let mut target_commits = 0u32;
-    let mut co_counts: HashMap<&str, u32> = HashMap::new();
+    let mut prod_counts: HashMap<&str, u32> = HashMap::new();
+    let mut test_counts: HashMap<&str, u32> = HashMap::new();
 
     for files in commit_files {
         if files.iter().any(|f| f == target) {
             target_commits += 1;
             for f in files {
-                if f != target {
-                    *co_counts.entry(f.as_str()).or_default() += 1;
+                if f == target {
+                    continue;
+                }
+                if is_test_file(f) {
+                    *test_counts.entry(f.as_str()).or_default() += 1;
+                } else {
+                    *prod_counts.entry(f.as_str()).or_default() += 1;
                 }
             }
         }
     }
 
     if target_commits == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
-    let mut coupled: Vec<CoupledFile> = co_counts
-        .into_iter()
-        .filter(|(_, shared)| *shared >= 2)
-        .map(|(path, shared)| CoupledFile {
-            path: path.to_string(),
-            shared_commits: shared,
-            coupling_ratio: shared as f64 / target_commits as f64,
-        })
-        .collect();
+    let build = |counts: HashMap<&str, u32>, min_shared: u32| -> Vec<CoupledFile> {
+        let mut coupled: Vec<CoupledFile> = counts
+            .into_iter()
+            .filter(|(_, shared)| *shared >= min_shared)
+            .map(|(path, shared)| CoupledFile {
+                path: path.to_string(),
+                shared_commits: shared,
+                coupling_ratio: shared as f64 / target_commits as f64,
+            })
+            .collect();
+        coupled.sort_by(|a, b| {
+            b.shared_commits
+                .cmp(&a.shared_commits)
+                .then_with(|| b.coupling_ratio.total_cmp(&a.coupling_ratio))
+        });
+        coupled.truncate(top_n);
+        coupled
+    };
 
-    coupled.sort_by(|a, b| {
-        b.shared_commits
-            .cmp(&a.shared_commits)
-            .then_with(|| b.coupling_ratio.total_cmp(&a.coupling_ratio))
-    });
-    coupled.truncate(top_n);
-    coupled
+    (build(prod_counts, 2), build(test_counts, 1))
 }
 
 #[cfg(test)]
@@ -879,5 +893,29 @@ mod tests {
         assert!(is_bug_fix_subject("hotfix: prevent crash on empty cart"));
         assert!(!is_bug_fix_subject("feat: add dark mode"));
         assert!(!is_bug_fix_subject("refactor: prefix handling")); // "prefix" != "fix"
+    }
+
+    #[test]
+    fn test_temporal_coupling_splits_prod_and_tests() {
+        let commits = vec![
+            vec![
+                "src/billing.ts".into(),
+                "src/invoice.ts".into(),
+                "src/billing.test.ts".into(),
+            ],
+            vec![
+                "src/billing.ts".into(),
+                "src/invoice.ts".into(),
+                "tests/e2e_billing.test.ts".into(),
+            ],
+            vec!["src/billing.ts".into(), "src/other.ts".into()],
+        ];
+        let (prod, tests) = temporal_coupling_split("src/billing.ts", &commits, 5);
+        assert_eq!(prod.len(), 1);
+        assert_eq!(prod[0].path, "src/invoice.ts");
+        assert_eq!(prod[0].shared_commits, 2);
+        assert_eq!(tests.len(), 2);
+        assert!(tests.iter().any(|t| t.path == "src/billing.test.ts"));
+        assert!(tests.iter().any(|t| t.path == "tests/e2e_billing.test.ts"));
     }
 }

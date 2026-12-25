@@ -76,6 +76,8 @@ pub fn score_repo(
             let authors = fv.map(|v| v.authors.clone()).unwrap_or_default();
             let bug_fix_commits = fv.map(|v| v.bug_fix_commits).unwrap_or(0);
             let bug_fix_ratio = fv.map(|v| v.bug_fix_ratio).unwrap_or(0.0);
+            let test_co_change_commits = fv.map(|v| v.test_co_change_commits).unwrap_or(0);
+            let test_co_change_ratio = fv.map(|v| v.test_co_change_ratio).unwrap_or(0.0);
             let last_touched = fv
                 .filter(|v| v.last_commit_ts > 0)
                 .and_then(|v| DateTime::<Utc>::from_timestamp(v.last_commit_ts, 0))
@@ -136,6 +138,8 @@ pub fn score_repo(
                 authors,
                 bug_fix_commits,
                 bug_fix_ratio: (bug_fix_ratio * 100.0).round() / 100.0,
+                test_co_change_commits,
+                test_co_change_ratio: (test_co_change_ratio * 100.0).round() / 100.0,
                 last_touched,
                 coverage,
                 complexity_norm: (complexity_norm * 1000.0).round() / 1000.0,
@@ -155,6 +159,7 @@ pub fn score_repo(
                 complexity_series: Vec::new(),
                 functions: Vec::new(),
                 coupled_files: Vec::new(),
+                coupled_tests: Vec::new(),
             }
         })
         .collect();
@@ -453,6 +458,10 @@ pub fn evaluate_pr_check(
     let hotspot_map: HashMap<&str, &FileHotspot> =
         all_hotspots.iter().map(|h| (h.path.as_str(), h)).collect();
 
+    let pr_touched_tests = diff_entries
+        .iter()
+        .any(|e| e.status != DiffStatus::Deleted && is_test_file(&e.path));
+
     let mut files = Vec::new();
     for entry in diff_entries {
         if entry.status == DiffStatus::Deleted {
@@ -562,6 +571,7 @@ pub fn evaluate_pr_check(
         passed,
         fail_reason,
         allow_bypass,
+        pr_touched_tests,
         files,
     })
 }
