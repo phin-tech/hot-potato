@@ -1,4 +1,4 @@
-name: Hot Potato & eww-gross Dashboard
+name: Code Health Trio Dashboard
 
 on:
   push:
@@ -31,6 +31,11 @@ jobs:
           builtin-only: "true"
           issue: "true"
 
+      - name: Update deep-state Architectural Purity Issue
+        uses: phin-tech/deep-state@main
+        with:
+          issue: "true"
+
       - name: Upload HTML Dashboards & JSON Reports
         uses: actions/upload-artifact@v4
         with:
@@ -40,3 +45,5 @@ jobs:
             hot-potato-report.json
             eww-gross-report.html
             eww-gross-report.json
+            deep-state-report.html
+            deep-state-report.json

@@ -10,8 +10,10 @@ Go, Rust, Elixir) and asserts schema, invariant, HTML rendering, and performance
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,15 +25,19 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 ORG_ROOT = ROOT.parent
 
-HOT_POTATO_BIN = Path(
-    os.environ.get("HOT_POTATO_BIN", ROOT / "target/release/hot-potato")
-)
-EWW_GROSS_BIN = Path(
-    os.environ.get("EWW_GROSS_BIN", ORG_ROOT / "eww-gross/eww-gross")
-)
-DEEP_STATE_BIN = Path(
-    os.environ.get("DEEP_STATE_BIN", ORG_ROOT / "deep-state/target/release/deep-state")
-)
+
+def resolve_bin(env_key: str, default_path: Path, cmd_name: str) -> Path:
+    if env_key in os.environ:
+        return Path(os.environ[env_key])
+    if default_path.is_file():
+        return default_path
+    found = shutil.which(cmd_name)
+    return Path(found) if found else default_path
+
+
+HOT_POTATO_BIN = resolve_bin("HOT_POTATO_BIN", ROOT / "target/release/hot-potato", "hot-potato")
+EWW_GROSS_BIN = resolve_bin("EWW_GROSS_BIN", ORG_ROOT / "eww-gross/eww-gross", "eww-gross")
+DEEP_STATE_BIN = resolve_bin("DEEP_STATE_BIN", ORG_ROOT / "deep-state/target/release/deep-state", "deep-state")
 
 LIVE_REPOS: list[tuple[str, str, Path]] = [
     ("alexandria", "Elixir+TS", ORG_ROOT / "alexandria"),
@@ -42,6 +48,19 @@ LIVE_REPOS: list[tuple[str, str, Path]] = [
     ("eww-gross", "Go", ORG_ROOT / "eww-gross"),
     ("typecase-talk-go", "Go", ORG_ROOT / "typecase-talk-go"),
     ("deep-state", "Rust", ORG_ROOT / "deep-state"),
+]
+
+# Real-world public OSS repos covering FastAPI+SQLAlchemy, Python DS+boto3,
+# Drizzle+Redis+S3, Go pgx/Redis, Rust Axum+SQLx, and Elixir Phoenix+Ecto.
+PUBLIC_CORPUS: list[tuple[str, str, str]] = [
+    ("full-stack-fastapi", "FastAPI+TS", "https://github.com/fastapi/full-stack-fastapi-template.git"),
+    ("netflix-dispatch", "FastAPI+SA", "https://github.com/Netflix/dispatch.git"),
+    ("dlt", "Python+boto3", "https://github.com/dlt-hub/dlt.git"),
+    ("karakeep", "Drizzle+Redis", "https://github.com/karakeep-app/karakeep.git"),
+    ("river", "Go+pgx", "https://github.com/riverqueue/river.git"),
+    ("asynq", "Go+Redis", "https://github.com/hibiken/asynq.git"),
+    ("realworld-axum-sqlx", "Rust+Axum", "https://github.com/launchbadge/realworld-axum-sqlx.git"),
+    ("teslamate", "Elixir+Ecto", "https://github.com/teslamate-org/teslamate.git"),
 ]
 
 
@@ -235,7 +254,33 @@ def ensure_eww_gross_bin(tmp: Path) -> Path:
     return out_bin
 
 
+def ensure_public_repo(name: str, url: str, cache_dir: Path) -> Path:
+    dest = cache_dir / name
+    if dest.is_dir() and (dest / ".git").exists():
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Shallow clone with ~6 months of history (or fallback to --depth 50 if repo had no commits in 180d)
+    rc, _, _, _ = run_cmd(
+        ["git", "clone", "--quiet", "--shallow-since=200 days ago", "--single-branch", url, str(dest)],
+        timeout=180,
+    )
+    if rc != 0 or not dest.is_dir():
+        shutil.rmtree(dest, ignore_errors=True)
+        rc2, _, err2, _ = run_cmd(
+            ["git", "clone", "--quiet", "--depth", "50", "--single-branch", url, str(dest)],
+            timeout=180,
+        )
+        if rc2 != 0:
+            raise RuntimeError(f"git clone {url} failed: {err2.strip()[:200]}")
+    return dest
+
+
 def main() -> int:
+    ap = argparse.ArgumentParser(description="Live-repo integration tests for hot-potato, eww-gross, deep-state")
+    ap.add_argument("--public-corpus", action="store_true", help="Clone and test against the 8 public OSS repos")
+    ap.add_argument("--cache-dir", type=Path, default=ROOT / "eval/cache/public", help="Directory for cached public repos")
+    args = ap.parse_args()
+
     for label, path in [
         ("hot-potato", HOT_POTATO_BIN),
         ("deep-state", DEEP_STATE_BIN),
@@ -244,12 +289,20 @@ def main() -> int:
             print(f"ERROR: missing {label} binary at {path}", file=sys.stderr)
             return 2
 
+    targets: list[tuple[str, str, Path]] = []
+    if args.public_corpus:
+        for name, lang, url in PUBLIC_CORPUS:
+            print(f"[CLONE] {name} ({lang}) <- {url}", flush=True)
+            targets.append((name, lang, ensure_public_repo(name, url, args.cache_dir)))
+    else:
+        targets = LIVE_REPOS
+
     results: list[CheckResult] = []
     with tempfile.TemporaryDirectory(prefix="trio-live-int-") as tmpdir:
         tmp = Path(tmpdir)
         global EWW_GROSS_BIN  # noqa: PLW0603
         EWW_GROSS_BIN = ensure_eww_gross_bin(tmp)
-        for name, lang, repo in LIVE_REPOS:
+        for name, lang, repo in targets:
             if not repo.is_dir():
                 print(f"[SKIP] {name} ({lang}) not present at {repo}")
                 continue
@@ -261,7 +314,7 @@ def main() -> int:
                 results.append(res)
                 status = "PASS" if res.ok else "FAIL"
                 detail = res.summary if res.ok else res.error
-                print(f"[{status}] {res.repo:<17} {res.lang:<13} {res.tool:<10} {res.elapsed_s:>5.2f}s  {detail}")
+                print(f"[{status}] {res.repo:<20} {res.lang:<13} {res.tool:<10} {res.elapsed_s:>5.2f}s  {detail}", flush=True)
 
     passed = sum(1 for r in results if r.ok)
     failed = len(results) - passed
