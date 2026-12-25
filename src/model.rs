@@ -11,6 +11,7 @@ pub enum Language {
     TypeScript,
     JavaScript,
     Rust,
+    Elixir,
     Other(String),
 }
 
@@ -23,6 +24,7 @@ impl Language {
             "ts" | "tsx" | "mts" | "cts" => Self::TypeScript,
             "js" | "jsx" | "mjs" | "cjs" => Self::JavaScript,
             "rs" => Self::Rust,
+            "ex" | "exs" => Self::Elixir,
             other => Self::Other(other.to_string()),
         }
     }
@@ -36,6 +38,7 @@ impl fmt::Display for Language {
             Self::TypeScript => write!(f, "typescript"),
             Self::JavaScript => write!(f, "javascript"),
             Self::Rust => write!(f, "rust"),
+            Self::Elixir => write!(f, "elixir"),
             Self::Other(s) if s.is_empty() => write!(f, "unknown"),
             Self::Other(s) => write!(f, "{s}"),
         }

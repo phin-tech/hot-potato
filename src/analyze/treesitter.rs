@@ -10,6 +10,7 @@ enum TsLangKind {
     Tsx,
     JavaScript,
     Rust,
+    Elixir,
 }
 
 impl TsLangKind {
@@ -26,6 +27,7 @@ impl TsLangKind {
             "tsx" => Some(Self::Tsx),
             "js" | "jsx" | "mjs" | "cjs" => Some(Self::JavaScript),
             "rs" => Some(Self::Rust),
+            "ex" | "exs" => Some(Self::Elixir),
             _ => None,
         }
     }
@@ -38,6 +40,7 @@ impl TsLangKind {
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
             Self::Rust => tree_sitter_rust::LANGUAGE.into(),
+            Self::Elixir => tree_sitter_elixir::LANGUAGE.into(),
         }
     }
 
@@ -48,6 +51,7 @@ impl TsLangKind {
             Self::TypeScript | Self::Tsx => Language::TypeScript,
             Self::JavaScript => Language::JavaScript,
             Self::Rust => Language::Rust,
+            Self::Elixir => Language::Elixir,
         }
     }
 }
@@ -108,9 +112,15 @@ fn collect_functions(
     scope_prefix: Option<&str>,
     out: &mut Vec<FunctionMetrics>,
 ) {
-    if is_function_node(node, lang) {
+    if is_function_node(node, source, lang) {
         let name = extract_function_name(node, source, lang, scope_prefix);
-        let base_name = name.rsplit(['.', ':', ' ']).next().unwrap_or(&name);
+        let base_name = name
+            .rsplit(['.', ':', ' '])
+            .next()
+            .unwrap_or(&name)
+            .split('/')
+            .next()
+            .unwrap_or(&name);
         let start_line = node.start_position().row + 1;
         let end_line = node.end_position().row + 1;
 
@@ -151,7 +161,7 @@ fn walk_top_level(
     nesting: u32,
     acc: &mut ComplexityAcc,
 ) {
-    if is_function_node(node, lang) {
+    if is_function_node(node, source, lang) {
         return;
     }
     walk_node_metrics(node, source, lang, "", nesting, false, true, acc);
@@ -182,7 +192,7 @@ fn walk_node_metrics(
 ) {
     let kind = node.kind();
 
-    if skip_functions && is_function_node(node, lang) {
+    if skip_functions && is_function_node(node, source, lang) {
         return;
     }
 
@@ -228,7 +238,7 @@ fn walk_node_metrics(
     }
 
     // Structural control-flow increments (+1 + nesting, and increases nesting for children)
-    if is_structural_branch(kind, lang) {
+    if is_structural_branch(node, source, lang) {
         acc.cognitive += 1 + nesting;
         acc.cyclomatic_decisions += 1;
         let next_nesting = nesting + 1;
@@ -259,9 +269,14 @@ fn walk_node_metrics(
     // Flat +1 increments (no nesting penalty): else, elif/else-if clause, catch/finally/default, labeled jumps
     if is_else_clause(node, lang) {
         acc.cognitive += 1;
-        // Only increment nesting inside plain `else` block (not when wrapping `else if`)
+        // Only increment nesting inside plain `else` block (not when wrapping `else if`,
+        // and not in Elixir where `else_block` is already nested inside `do_block`).
         let wraps_if = has_child_if(node, lang);
-        let child_nesting = if wraps_if { nesting } else { nesting + 1 };
+        let child_nesting = if wraps_if || lang == TsLangKind::Elixir {
+            nesting
+        } else {
+            nesting + 1
+        };
         if !wraps_if {
             acc.max_nesting = acc.max_nesting.max(child_nesting);
         }
@@ -282,7 +297,7 @@ fn walk_node_metrics(
     }
 
     // Switch/match case arms contribute to cyclomatic complexity (cognitive already counted the switch/match)
-    if is_case_arm(kind, lang) {
+    if is_case_arm(node, lang) {
         acc.cyclomatic_decisions += 1;
     }
 
@@ -333,7 +348,38 @@ fn walk_node_metrics(
     }
 }
 
-fn is_function_node(node: Node, lang: TsLangKind) -> bool {
+fn elixir_call_target<'a>(node: Node, source: &'a [u8]) -> Option<&'a str> {
+    if node.kind() != "call" {
+        return None;
+    }
+    node.child_by_field_name("target")
+        .and_then(|t| t.utf8_text(source).ok())
+}
+
+fn elixir_has_body(node: Node, source: &[u8]) -> bool {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "do_block" {
+            return true;
+        }
+        if child.kind() == "arguments" {
+            let mut ac = child.walk();
+            for arg in child.children(&mut ac) {
+                if arg.kind() == "keywords"
+                    && arg
+                        .utf8_text(source)
+                        .map(|t| t.contains("do:"))
+                        .unwrap_or(false)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn is_function_node(node: Node, source: &[u8], lang: TsLangKind) -> bool {
     let kind = node.kind();
     match lang {
         TsLangKind::Go => matches!(kind, "function_declaration" | "method_declaration"),
@@ -351,6 +397,12 @@ fn is_function_node(node: Node, lang: TsLangKind) -> bool {
             false
         }
         TsLangKind::Rust => kind == "function_item",
+        TsLangKind::Elixir => {
+            matches!(
+                elixir_call_target(node, source),
+                Some("def" | "defp" | "defmacro" | "defmacrop" | "defguard" | "defguardp")
+            ) && elixir_has_body(node, source)
+        }
     }
 }
 
@@ -362,10 +414,12 @@ fn is_nested_callable(kind: &str, lang: TsLangKind) -> bool {
             matches!(kind, "arrow_function" | "function_expression" | "function_declaration")
         }
         TsLangKind::Rust => matches!(kind, "closure_expression" | "function_item"),
+        TsLangKind::Elixir => kind == "anonymous_function",
     }
 }
 
-fn is_structural_branch(kind: &str, lang: TsLangKind) -> bool {
+fn is_structural_branch(node: Node, source: &[u8], lang: TsLangKind) -> bool {
+    let kind = node.kind();
     match lang {
         TsLangKind::Go => matches!(
             kind,
@@ -407,6 +461,13 @@ fn is_structural_branch(kind: &str, lang: TsLangKind) -> bool {
                 | "loop_expression"
                 | "match_expression"
         ),
+        TsLangKind::Elixir => {
+            matches!(kind, "rescue_block" | "catch_block")
+                || matches!(
+                    elixir_call_target(node, source),
+                    Some("if" | "unless" | "case" | "cond" | "with" | "for" | "receive")
+                )
+        }
     }
 }
 
@@ -434,6 +495,7 @@ fn is_else_if_node(node: Node, lang: TsLangKind) -> bool {
                     .map(|p| p.kind() == "else_clause")
                     .unwrap_or(false)
         }
+        TsLangKind::Elixir => false,
     }
 }
 
@@ -445,6 +507,7 @@ fn is_else_if_body(child: Node, lang: TsLangKind) -> bool {
             child.kind() == "statement_block"
         }
         TsLangKind::Rust => child.kind() == "block",
+        TsLangKind::Elixir => false,
     }
 }
 
@@ -465,6 +528,7 @@ fn is_else_or_elif_clause(node: Node, lang: TsLangKind) -> bool {
             kind == "else_clause"
         }
         TsLangKind::Rust => kind == "else_clause",
+        TsLangKind::Elixir => kind == "else_block",
     }
 }
 
@@ -483,6 +547,7 @@ fn is_else_clause(node: Node, lang: TsLangKind) -> bool {
                     .map(|alt| alt.id() == node.id())
                     .unwrap_or(false)
         }
+        TsLangKind::Elixir => node.kind() == "else_block",
     }
 }
 
@@ -495,7 +560,8 @@ fn has_child_if(node: Node, lang: TsLangKind) -> bool {
     node.children(&mut cursor).any(|c| c.kind() == target)
 }
 
-fn is_case_arm(kind: &str, lang: TsLangKind) -> bool {
+fn is_case_arm(node: Node, lang: TsLangKind) -> bool {
+    let kind = node.kind();
     match lang {
         TsLangKind::Go => matches!(kind, "expression_case" | "type_case" | "communication_case"),
         TsLangKind::Python => kind == "case_clause",
@@ -503,6 +569,24 @@ fn is_case_arm(kind: &str, lang: TsLangKind) -> bool {
             kind == "switch_case"
         }
         TsLangKind::Rust => kind == "match_arm",
+        TsLangKind::Elixir => {
+            if kind != "stab_clause" {
+                return false;
+            }
+            // Don't count a single-clause `fn x -> ... end` as a case arm;
+            // multi-clause `fn` and `case`/`cond`/`with`/`rescue`/`catch`/`receive` arms count.
+            if let Some(parent) = node.parent()
+                && parent.kind() == "anonymous_function"
+            {
+                let mut c = parent.walk();
+                let clause_count = parent
+                    .children(&mut c)
+                    .filter(|ch| ch.kind() == "stab_clause")
+                    .count();
+                return clause_count > 1;
+            }
+            true
+        }
     }
 }
 
@@ -510,6 +594,7 @@ fn boolean_op_of<'a>(node: Node, source: &'a [u8], lang: TsLangKind) -> Option<&
     let kind = node.kind();
     let is_bin = match lang {
         TsLangKind::Python => kind == "boolean_operator",
+        TsLangKind::Elixir => kind == "binary_operator",
         TsLangKind::Go | TsLangKind::Rust | TsLangKind::TypeScript | TsLangKind::Tsx | TsLangKind::JavaScript => {
             kind == "binary_expression"
         }
@@ -564,11 +649,40 @@ fn is_jump_with_label(node: Node, lang: TsLangKind) -> bool {
                 node.children(&mut cursor).any(|c| c.kind() == "lifetime" || c.kind() == "label")
             }
         }
-        TsLangKind::Python => false,
+        TsLangKind::Python | TsLangKind::Elixir => false,
     }
 }
 
 fn is_recursive_call(node: Node, source: &[u8], lang: TsLangKind, fn_name: &str) -> bool {
+    if lang == TsLangKind::Elixir {
+        if node.kind() != "call" {
+            return false;
+        }
+        // Ignore the function header call inside `def foo(...)`
+        if let Some(p) = node.parent()
+            && p.kind() == "arguments"
+            && let Some(gp) = p.parent()
+            && is_function_node(gp, source, lang)
+        {
+            return false;
+        }
+        // Also ignore `foo(...)` inside `def foo(...) when ...`
+        if let Some(p) = node.parent()
+            && p.kind() == "binary_operator"
+            && let Some(gp) = p.parent()
+            && gp.kind() == "arguments"
+            && let Some(ggp) = gp.parent()
+            && is_function_node(ggp, source, lang)
+        {
+            return false;
+        }
+        if let Some(target) = node.child_by_field_name("target") {
+            let text = target.utf8_text(source).unwrap_or("");
+            let last_ident = text.rsplit('.').next().unwrap_or(text);
+            return last_ident == fn_name;
+        }
+        return false;
+    }
     let callee = match lang {
         TsLangKind::Go | TsLangKind::TypeScript | TsLangKind::Tsx | TsLangKind::JavaScript | TsLangKind::Rust
             if node.kind() == "call_expression" =>
@@ -604,8 +718,65 @@ fn extract_scope_name(node: Node, source: &[u8], lang: TsLangKind) -> Option<Str
             .child_by_field_name("type")
             .and_then(|n| n.utf8_text(source).ok())
             .map(|s| s.split('<').next().unwrap_or(s).trim().to_string()),
+        TsLangKind::Elixir
+            if matches!(
+                elixir_call_target(node, source),
+                Some("defmodule" | "defprotocol" | "defimpl")
+            ) =>
+        {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if child.kind() == "arguments"
+                    && let Some(first) = child.named_child(0)
+                    && let Ok(txt) = first.utf8_text(source)
+                {
+                    let short = txt.rsplit('.').next().unwrap_or(txt).trim();
+                    if !short.is_empty() {
+                        return Some(short.to_string());
+                    }
+                }
+            }
+            None
+        }
         _ => None,
     }
+}
+
+fn extract_elixir_fn_name(node: Node, source: &[u8]) -> String {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "arguments" {
+            let Some(mut head) = child.named_child(0) else {
+                continue;
+            };
+            // Unwrap guard: `foo(a, b) when is_integer(a)`
+            if head.kind() == "binary_operator"
+                && let Some(left) = head.child_by_field_name("left")
+            {
+                head = left;
+            }
+            if head.kind() == "call" {
+                let name = head
+                    .child_by_field_name("target")
+                    .and_then(|n| n.utf8_text(source).ok())
+                    .unwrap_or("<anon>");
+                let mut arity = 0usize;
+                let mut hc = head.walk();
+                for ch in head.children(&mut hc) {
+                    if ch.kind() == "arguments" {
+                        arity = ch.named_child_count();
+                    }
+                }
+                return format!("{name}/{arity}");
+            }
+            if head.kind() == "identifier"
+                && let Ok(name) = head.utf8_text(source)
+            {
+                return format!("{name}/0");
+            }
+        }
+    }
+    "<anon>".to_string()
 }
 
 fn extract_function_name(
@@ -658,6 +829,7 @@ fn extract_function_name(
                 "<anon>".to_string()
             }
         }
+        TsLangKind::Elixir => extract_elixir_fn_name(node, source),
     };
 
     match scope_prefix {
@@ -671,7 +843,7 @@ fn extract_function_name(
 
 fn count_sloc(source: &str, lang: TsLangKind) -> u32 {
     let line_comment = match lang {
-        TsLangKind::Python => "#",
+        TsLangKind::Python | TsLangKind::Elixir => "#",
         _ => "//",
     };
     source
@@ -790,5 +962,57 @@ impl Engine {
         assert_eq!(fc.functions[0].name, "Engine::run");
         assert!(fc.functions[0].cognitive >= 3);
         assert!(fc.functions[0].cyclomatic >= 4);
+    }
+
+    #[test]
+    fn test_elixir_module_functions_and_branches() {
+        let code = r#"
+defmodule Alexandria.Publishing do
+  # Bodyless head should be skipped
+  def publish(doc, opts \\ [])
+
+  def publish(doc, opts) when is_map(doc) and is_list(opts) do
+    with {:ok, validated} <- validate(doc),
+         {:ok, html} <- render(validated) do
+      if opts[:notify] && !opts[:silent] do
+        case notify(html) do
+          :ok -> {:ok, html}
+          {:error, reason} -> {:error, reason}
+        end
+      else
+        {:ok, html}
+      end
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  rescue
+    e -> {:error, e}
+  end
+
+  defp helper(x), do: if(x > 0, do: x, else: 0)
+end
+"#;
+        let fc = analyze_source("server/lib/alexandria/publishing.ex", code).unwrap();
+        assert_eq!(fc.language, Language::Elixir);
+        assert_eq!(fc.adapter, "tree-sitter");
+        assert_eq!(fc.functions.len(), 2, "functions: {:?}", fc.functions);
+        assert_eq!(fc.functions[0].name, "Publishing.publish/2");
+        assert!(
+            fc.functions[0].cognitive >= 9,
+            "expected cognitive >= 9, got {}",
+            fc.functions[0].cognitive
+        );
+        assert!(
+            fc.functions[0].cyclomatic >= 7,
+            "expected cyclomatic >= 7, got {}",
+            fc.functions[0].cyclomatic
+        );
+        assert!(
+            fc.functions[0].max_nesting >= 3,
+            "expected max_nesting >= 3, got {}",
+            fc.functions[0].max_nesting
+        );
+        assert_eq!(fc.functions[1].name, "Publishing.helper/1");
+        assert!(fc.functions[1].cognitive >= 1);
     }
 }

@@ -73,6 +73,8 @@ impl Default for Config {
                 "**/node_modules/**".into(),
                 "**/dist/**".into(),
                 "**/build/**".into(),
+                "**/_build/**".into(),
+                "**/deps/**".into(),
                 "**/target/**".into(),
                 "**/.git/**".into(),
                 "**/*.pb.go".into(),
@@ -85,6 +87,7 @@ impl Default for Config {
                 "**/pnpm-lock.yaml".into(),
                 "**/Cargo.lock".into(),
                 "**/go.sum".into(),
+                "**/mix.lock".into(),
                 "**/poetry.lock".into(),
                 "**/uv.lock".into(),
             ],
@@ -181,6 +184,7 @@ pub fn is_test_file(rel_path: &str) -> bool {
         || filename.ends_with("_test.go")
         || filename.ends_with("_test.rs")
         || filename.ends_with("_test.py")
+        || filename.ends_with("_test.exs")
         || (filename.starts_with("test_") && filename.ends_with(".py"))
         || filename.contains(".test.")
         || filename.contains(".spec.")

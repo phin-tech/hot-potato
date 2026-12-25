@@ -5,7 +5,7 @@
 Static analysis tells you what is complex, not what hurts. Velocity alone tells you what changes, not what is risky. `hot-potato` is a single, purely offline Rust binary with embedded `tree-sitter` grammars that surfaces the files and functions that are **complex, actively changing, and getting worse over time ($\Delta C / \Delta t$)**.
 
 ## Features
-- **Embedded `tree-sitter` Complexity (zero external deps):** Go, Python, TypeScript/TSX, JavaScript/JSX, and Rust (+ universal indentation fallback). Measures Cognitive Complexity, Cyclomatic Complexity, Max Nesting (`flat-dispatch` vs `nested`), SLOC, and Function Spans.
+- **Embedded `tree-sitter` Complexity (zero external deps):** Go, Python, TypeScript/TSX, JavaScript/JSX, Rust, and Elixir (+ universal indentation fallback). Measures Cognitive Complexity, Cyclomatic Complexity, Max Nesting (`flat-dispatch` vs `nested`), SLOC, and Function Spans.
 - **Temporal Velocity + Complexity Velocity ($\Delta C / \Delta t$):** Noise-filtered `git log` (recency decay, `-M` rename tracking, bulk-commit filter, `.git-blame-ignore-revs`, `hot-potato:ignore` trailer, and cleanup/net-deletion down-weighting) plus Stage 2 **Function-Level X-Ray** and **5–6 snapshot complexity trajectories** (*Boiling Over*, *Early Warning*, *Chronic*, *Cooling Down*, *Steady*).
 - **Optional Coverage Overlay (`--coverage`):** Reads `lcov.info` (Jest, Vitest, pytest-cov, `cargo-llvm-cov`), `coverage.json` (`pytest-cov`/`coverage.py` & Istanbul summary), and Go `cover.out`. Splits critical hotspots into **🔴 Unprotected Hot Potatoes** vs **🟠 Covered Hot Potatoes** (safe to refactor).
 - **3 Commands, 4 Outputs:**
