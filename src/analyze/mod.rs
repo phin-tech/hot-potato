@@ -39,6 +39,7 @@ pub fn discover_files(repo_root: &Path, cfg: &Config) -> Result<Vec<String>> {
 
     let walker = WalkBuilder::new(repo_root)
         .hidden(true)
+        .parents(false)
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
